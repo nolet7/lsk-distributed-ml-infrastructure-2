@@ -1,0 +1,84 @@
+groups:
+  finance:
+    models: [mock-small, mock-chat, gpt-4o-mini]
+    tools:
+      - erp.lookup_invoice
+      - databricks.query_table
+      - rag.search
+    rpm: 60
+    monthly_token_budget: 1000000
+    monthly_spend_cap_usd: 50.0
+    rag_collections: [finance, public]
+  hr:
+    models: [mock-small, mock-chat]
+    tools:
+      - rag.search
+    rpm: 40
+    monthly_token_budget: 400000
+    monthly_spend_cap_usd: 20.0
+    rag_collections: [hr, public]
+  engineering:
+    models: [mock-small, mock-chat, mock-large, vllm-local]
+    tools:
+      - servicenow.get_incident
+      - databricks.query_table
+      - rag.search
+      - calendar.create_event
+    rpm: 120
+    monthly_token_budget: 2000000
+    monthly_spend_cap_usd: 80.0
+    rag_collections: [engineering, public]
+  platform-admin:
+    models: [mock-small, mock-chat, mock-large, gpt-4o-mini, claude-3-5-sonnet, bedrock-claude, vllm-local]
+    tools:
+      - erp.lookup_invoice
+      - servicenow.get_incident
+      - databricks.query_table
+      - rag.search
+      - calendar.create_event
+    rpm: 300
+    monthly_token_budget: 10000000
+    monthly_spend_cap_usd: 500.0
+    rag_collections: [finance, hr, engineering, public]
+
+virtual_keys:
+  - key: vk-finance-analyst
+    subject: alice@examplecorp.com
+    groups: [finance]
+    business_unit: finance
+  - key: vk-hr-partner
+    subject: blair@examplecorp.com
+    groups: [hr]
+    business_unit: people
+  - key: vk-eng-dev
+    subject: casey@examplecorp.com
+    groups: [engineering]
+    business_unit: engineering
+  - key: vk-platform-admin
+    subject: dana@examplecorp.com
+    groups: [platform-admin]
+    business_unit: platform
+
+oidc_group_map:
+  Finance-Analysts: finance
+  People-Partners: hr
+  Engineering: engineering
+  Platform-Admins: platform-admin
+
+model_pricing_usd_per_1k:
+  mock-small: {prompt: 0.0001, completion: 0.0002}
+  mock-chat: {prompt: 0.00015, completion: 0.0003}
+  mock-large: {prompt: 0.0004, completion: 0.0008}
+  gpt-4o-mini: {prompt: 0.00015, completion: 0.0006}
+  claude-3-5-sonnet: {prompt: 0.003, completion: 0.015}
+  bedrock-claude: {prompt: 0.003, completion: 0.015}
+  vllm-local: {prompt: 0.00005, completion: 0.0001}
+
+model_routes:
+  mock-small: mock
+  mock-chat: mock
+  mock-large: mock
+  gpt-4o-mini: openai
+  claude-3-5-sonnet: anthropic
+  bedrock-claude: bedrock
+  vllm-local: vllm

@@ -1,0 +1,23 @@
+PYTHON ?= python3
+export PYTHONPATH := $(CURDIR)
+export PATH := $(HOME)/.local/bin:$(PATH)
+
+.PHONY: install lint test eval run compose
+
+install:
+	$(PYTHON) -m pip install -e ".[dev,langgraph]"
+
+lint:
+	$(PYTHON) -m ruff check services evals tests
+
+test:
+	$(PYTHON) -m pytest -q
+
+eval:
+	$(PYTHON) -m evals.runner
+
+run:
+	$(PYTHON) -m uvicorn services.app:app --host 0.0.0.0 --port 8080
+
+compose:
+	docker compose up --build

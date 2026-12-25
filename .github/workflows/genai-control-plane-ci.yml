@@ -1,0 +1,33 @@
+name: genai-control-plane-ci
+
+on:
+  push:
+    paths:
+      - "genai-control-plane/**"
+      - ".github/workflows/genai-control-plane-ci.yml"
+  pull_request:
+    paths:
+      - "genai-control-plane/**"
+      - ".github/workflows/genai-control-plane-ci.yml"
+
+jobs:
+  cpu-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: genai-control-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU-only dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,langgraph]"
+      - name: Lint
+        run: ruff check services evals tests
+      - name: Test
+        run: pytest -q
+      - name: Eval harness release gate
+        run: python -m evals.runner

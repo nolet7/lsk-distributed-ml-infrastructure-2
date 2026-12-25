@@ -1,0 +1,7 @@
+id: rag.answer
+version: 1.0.0
+status: rolled_back_candidate
+rollback_to: null
+owner: platform
+template: |
+  Answer from retrieved context.
