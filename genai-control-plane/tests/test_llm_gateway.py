@@ -87,6 +87,51 @@ def test_failover_from_unconfigured_openai(
     assert body["fallback_from"] == "openai"
 
 
+def test_cache_respects_response_format(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    base = {
+        "model": "mock-chat",
+        "messages": [{"role": "user", "content": "return json please"}],
+    }
+    first = client.post("/v1/chat/completions", json=base, headers=admin_headers)
+    assert first.status_code == 200
+    schema_req = {
+        **base,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"answer": {"type": "string"}, "grounded": {"type": "boolean"}},
+                    "required": ["answer", "grounded"],
+                }
+            },
+        },
+    }
+    second = client.post("/v1/chat/completions", json=schema_req, headers=admin_headers)
+    assert second.status_code == 200
+    assert second.json()["cache"]["hit"] is False
+
+
+def test_streaming_records_usage_and_redacts_output(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    payload = {
+        "model": "mock-chat",
+        "stream": True,
+        "messages": [{"role": "user", "content": "EMIT_PII"}],
+    }
+    with client.stream("POST", "/v1/chat/completions", json=payload, headers=admin_headers) as resp:
+        text = "".join(resp.iter_text())
+    assert "leak@examplecorp.com" not in text
+    assert "REDACTED_EMAIL" in text
+    usage = client.get("/v1/usage", headers=admin_headers)
+    assert usage.json()["platform"]["requests"] >= 1
+
+
 def test_usage_ledger(client: TestClient, finance_headers: dict[str, str]) -> None:
     client.post(
         "/v1/chat/completions",

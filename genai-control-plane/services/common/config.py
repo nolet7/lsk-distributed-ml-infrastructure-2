@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     sandbox_timeout_s: float = 5.0
     sandbox_max_memory_mb: int = 256
     sandbox_allow_egress: bool = False
+    oidc_hmac_secret: str = "local-dev-oidc-secret"
 
     def fallback_list(self) -> list[str]:
         return [item.strip() for item in self.fallback_providers.split(",") if item.strip()]

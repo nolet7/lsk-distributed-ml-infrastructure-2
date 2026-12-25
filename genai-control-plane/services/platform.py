@@ -99,7 +99,8 @@ class Platform:
             )
         )
         self.audit = AuditLog(self.settings.audit_log_path)
-        self.mcp = McpGateway(self.registry, self.audit, self.limiter, self.policy)
+        self.hitl = HitlStore()
+        self.mcp = McpGateway(self.registry, self.audit, self.limiter, self.policy, self.hitl)
         allowlist = set(self.registry._tools)
         self.sandbox = ToolSandbox(
             timeout_s=self.settings.sandbox_timeout_s,
@@ -107,9 +108,8 @@ class Platform:
             allow_egress=self.settings.sandbox_allow_egress,
             allowlist=allowlist,
         )
-        self.hitl = HitlStore()
         self.agent = AgentRuntime(
-            router=self.router,
+            llm=self.llm,
             rag=self.rag,
             mcp=self.mcp,
             sandbox=self.sandbox,

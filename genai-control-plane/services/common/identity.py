@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,32 @@ def load_policy(path: Path) -> PolicyBundle:
         model_routes=dict(raw.get("model_routes", {})),
         raw=raw,
     )
+
+
+def oidc_assertion_payload(subject: str, groups: list[str], business_unit: str) -> str:
+    return f"{subject}|{','.join(sorted(groups))}|{business_unit}"
+
+
+def sign_oidc_assertion(
+    secret: str,
+    subject: str,
+    groups: list[str],
+    business_unit: str,
+) -> str:
+    payload = oidc_assertion_payload(subject, groups, business_unit)
+    return hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_oidc_assertion(
+    secret: str,
+    assertion: str,
+    subject: str,
+    groups: list[str],
+    business_unit: str,
+) -> None:
+    expected = sign_oidc_assertion(secret, subject, groups, business_unit)
+    if not hmac.compare_digest(expected, assertion):
+        raise PermissionError("OIDC assertion failed verification")
 
 
 class IdentityStore:

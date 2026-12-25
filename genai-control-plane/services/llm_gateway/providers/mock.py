@@ -103,7 +103,9 @@ class MockProvider(LLMProvider):
                     finish_reason="tool_calls",
                     tool_calls=[call],
                 )
-        if "return json" in user.lower():
+        if "emit_pii" in user.lower():
+            content = "Contact leak@examplecorp.com for the record"
+        elif "return json" in user.lower():
             content = json.dumps({"answer": "ok", "grounded": True})
         elif "rag context:" in user.lower():
             content = (

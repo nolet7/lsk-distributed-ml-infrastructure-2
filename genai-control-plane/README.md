@@ -74,7 +74,7 @@ Grafana: `http://127.0.0.1:3000` (`admin` / `admin`). Prometheus: `http://127.0.
 | `vk-eng-dev` | engineering | engineering |
 | `vk-platform-admin` | platform-admin | platform |
 
-OIDC-style group claims (`Finance-Analysts`, `Engineering`, …) map onto these groups through `POST /v1/keys/from-oidc`.
+OIDC-style group claims (`Finance-Analysts`, `Engineering`, …) map onto these groups through `POST /v1/keys/from-oidc`. Issuance requires a platform-admin virtual key and an HMAC assertion over `subject|sorted(groups)|business_unit` using `GCP_OIDC_HMAC_SECRET` (local default `local-dev-oidc-secret`).
 
 ## API examples
 
@@ -145,7 +145,7 @@ ruff check services evals tests
 # All checks passed!
 
 pytest -q
-# 24 passed
+# 30 passed
 
 python -m evals.runner
 # passed: true
@@ -153,7 +153,7 @@ python -m evals.runner
 # tool_call_accuracy: 1.0
 # guardrail_block_rate: 1.0
 # redaction_rate: 1.0
-# p95_latency_ms: 6.030248999991272
+# p95_latency_ms: 6.937821999997595
 ```
 
 ## Interview walkthrough

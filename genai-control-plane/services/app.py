@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from pydantic import BaseModel, Field
 
-from services.common.identity import Principal
+from services.common.identity import Principal, verify_oidc_assertion
 from services.common.metrics import metrics_payload
 from services.common.rbac import allowed_models
 from services.common.telemetry import recorded_spans
@@ -36,6 +36,7 @@ class OidcIssueRequest(BaseModel):
     groups: list[str]
     business_unit: str
     key: str
+    assertion: str
 
 
 class GuardrailRequest(BaseModel):
@@ -46,6 +47,7 @@ class GuardrailRequest(BaseModel):
 class ToolCallRequest(BaseModel):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    approval_id: str | None = None
 
 
 class RagQuery(BaseModel):
@@ -82,13 +84,25 @@ def list_models(principal: Principal = Depends(current_principal)) -> dict[str, 
 
 
 @app.post("/v1/keys/from-oidc")
-def issue_from_oidc(body: OidcIssueRequest) -> dict[str, Any]:
+def issue_from_oidc(
+    body: OidcIssueRequest,
+    principal: Principal = Depends(current_principal),
+) -> dict[str, Any]:
     platform = get_platform()
+    if "platform-admin" not in principal.groups:
+        raise HTTPException(status_code=403, detail="OIDC key issuance requires platform-admin")
     try:
-        principal = platform.identity.principal_from_oidc(
+        verify_oidc_assertion(
+            platform.settings.oidc_hmac_secret,
+            body.assertion,
+            body.subject,
+            body.groups,
+            body.business_unit,
+        )
+        mapped = platform.identity.principal_from_oidc(
             body.subject, body.groups, body.business_unit
         )
-        issued = platform.identity.issue_virtual_key(principal, body.key)
+        issued = platform.identity.issue_virtual_key(mapped, body.key)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {
@@ -198,7 +212,13 @@ def mcp_call(
                 k=int(body.arguments.get("k") or 3),
             )
             return {"tool": "rag.search", "result": {"hits": hits}}
-        return platform.mcp.call(principal, body.name, body.arguments, request_id)
+        return platform.mcp.call(
+            principal,
+            body.name,
+            body.arguments,
+            request_id,
+            approval_id=body.approval_id,
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KeyError, ValueError) as exc:
@@ -259,7 +279,9 @@ def traces(principal: Principal = Depends(current_principal)) -> dict[str, Any]:
 
 
 @app.post("/internal/reset")
-def internal_reset() -> dict[str, str]:
+def internal_reset(principal: Principal = Depends(current_principal)) -> dict[str, str]:
+    if "platform-admin" not in principal.groups:
+        raise HTTPException(status_code=403, detail="reset requires platform-admin")
     reset_platform()
     return {"status": "reset"}
 

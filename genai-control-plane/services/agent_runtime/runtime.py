@@ -12,10 +12,11 @@ from services.agent_runtime.hitl import HitlStore
 from services.agent_runtime.rag import PermissionAwareRAG
 from services.agent_runtime.sandbox import ToolSandbox
 from services.common.identity import Principal
-from services.common.rbac import allowed_tools
+from services.common.rbac import allowed_tools, require_model
 from services.common.telemetry import span
-from services.guardrails.pipeline import inspect_input, inspect_output
-from services.llm_gateway.router import ProviderRouter
+from services.guardrails.pipeline import inspect_input
+from services.llm_gateway.schemas import ChatCompletionRequest, ChatMessage
+from services.llm_gateway.service import LlmGateway
 from services.mcp_gateway.service import McpGateway
 
 
@@ -38,7 +39,7 @@ class AgentRuntime:
     def __init__(
         self,
         *,
-        router: ProviderRouter,
+        llm: LlmGateway,
         rag: PermissionAwareRAG,
         mcp: McpGateway,
         sandbox: ToolSandbox,
@@ -46,7 +47,7 @@ class AgentRuntime:
         policy: Any,
         identity_lookup: Any,
     ) -> None:
-        self.router = router
+        self.llm = llm
         self.rag = rag
         self.mcp = mcp
         self.sandbox = sandbox
@@ -172,16 +173,18 @@ class AgentRuntime:
         prompt = (
             f"{state['query']}\nRAG context: {context}\nTool result: {tool_blob}"
         )
-        result, _fallback = await self.router.complete(
-            model=state.get("model") or "mock-chat",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=256,
+        principal = self._principal(state)
+        completion = await self.llm.complete(
+            principal,
+            ChatCompletionRequest(
+                model=state.get("model") or "mock-chat",
+                messages=[ChatMessage(role="user", content=prompt)],
+            ),
         )
-        guarded = inspect_output(result.content)
+        answer = completion.choices[0]["message"].get("content") or ""
         return {
             **state,
-            "answer": guarded.text,
+            "answer": answer,
             "status": "completed",
             "steps": self._append(state, "respond"),
         }
@@ -193,6 +196,7 @@ class AgentRuntime:
         model: str = "mock-chat",
     ) -> dict[str, Any]:
         with span("agent.run", subject=principal.subject, model=model):
+            require_model(self.policy, principal, model)
             state: AgentState = {
                 "query": query,
                 "principal_key": principal.key_id,
@@ -213,10 +217,20 @@ class AgentRuntime:
         item = self.hitl.decide(approval_id, approve, decided_by)
         if not approve:
             return {"status": "rejected", "approval_id": approval_id}
-        spec = self.mcp.registry.get(item.tool)
+        request_id = str(uuid.uuid4())
+
+        def _invoke(**kwargs: Any) -> dict[str, Any]:
+            return self.mcp.call(
+                principal,
+                item.tool,
+                kwargs,
+                request_id,
+                approval_id=approval_id,
+            )["result"]
+
         result = await self.sandbox.execute(
             item.tool,
-            spec.handler,
+            _invoke,
             item.arguments,
             entitled=allowed_tools(self.policy, principal),
         )

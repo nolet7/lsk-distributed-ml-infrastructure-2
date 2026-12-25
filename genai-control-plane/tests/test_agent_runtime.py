@@ -34,6 +34,30 @@ def test_agent_hitl_for_high_impact(client: TestClient, eng_headers: dict[str, s
     assert decided.json()["tool_result"]["created"] is True
 
 
+def test_agent_enforces_model_entitlement(client: TestClient, hr_headers: dict[str, str]) -> None:
+    response = client.post(
+        "/v1/agents/run",
+        json={"query": "Summarize leave policy", "model": "mock-large"},
+        headers=hr_headers,
+    )
+    assert response.status_code == 403
+
+
+def test_direct_high_impact_mcp_requires_approval(
+    client: TestClient,
+    eng_headers: dict[str, str],
+) -> None:
+    response = client.post(
+        "/mcp/tools/call",
+        json={
+            "name": "calendar.create_event",
+            "arguments": {"title": "bypass", "when": "2026-12-26T15:00:00Z"},
+        },
+        headers=eng_headers,
+    )
+    assert response.status_code == 403
+
+
 def test_metrics_and_health(client: TestClient, admin_headers: dict[str, str]) -> None:
     assert client.get("/health").json()["status"] == "ok"
     client.post(

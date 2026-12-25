@@ -87,9 +87,19 @@ class ResponseCache:
         self._semantic_index: list[tuple[str, Any, str]] = []
 
     @staticmethod
-    def exact_key(model: str, messages: list[dict[str, Any]], principal: str) -> str:
+    def exact_key(
+        model: str,
+        messages: list[dict[str, Any]],
+        principal: str,
+        constraints: dict[str, Any] | None = None,
+    ) -> str:
         blob = json.dumps(
-            {"model": model, "messages": messages, "principal": principal},
+            {
+                "model": model,
+                "messages": messages,
+                "principal": principal,
+                "constraints": constraints or {},
+            },
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -100,8 +110,9 @@ class ResponseCache:
         model: str,
         messages: list[dict[str, Any]],
         principal: str,
+        constraints: dict[str, Any] | None = None,
     ) -> CacheLookup:
-        key = self.exact_key(model, messages, principal)
+        key = self.exact_key(model, messages, principal, constraints)
         raw = self.backend.get(key)
         if raw:
             return CacheLookup(hit=True, kind="exact", payload=json.loads(raw))
@@ -109,8 +120,9 @@ class ResponseCache:
         prompt = _messages_text(messages)
         query_vec = hashing_embed(prompt)
         best: tuple[float, dict[str, Any] | None] = (0.0, None)
+        semantic_scope = _semantic_scope(principal, model, constraints)
         for stored_principal, vec, payload_key in self._semantic_index:
-            if stored_principal != f"{principal}:{model}":
+            if stored_principal != semantic_scope:
                 continue
             score = cosine(query_vec, vec)
             if score > best[0]:
@@ -127,12 +139,17 @@ class ResponseCache:
         messages: list[dict[str, Any]],
         principal: str,
         payload: dict[str, Any],
+        constraints: dict[str, Any] | None = None,
     ) -> None:
-        key = self.exact_key(model, messages, principal)
+        key = self.exact_key(model, messages, principal, constraints)
         encoded = json.dumps(payload)
         self.backend.set(key, encoded, self.ttl_s)
         self._semantic_index.append(
-            (f"{principal}:{model}", hashing_embed(_messages_text(messages)), key)
+            (
+                _semantic_scope(principal, model, constraints),
+                hashing_embed(_messages_text(messages)),
+                key,
+            )
         )
 
 
@@ -143,6 +160,15 @@ def build_cache_backend(redis_url: str | None) -> CacheBackend:
         except Exception:
             return MemoryCacheBackend()
     return MemoryCacheBackend()
+
+
+def _semantic_scope(
+    principal: str,
+    model: str,
+    constraints: dict[str, Any] | None,
+) -> str:
+    blob = json.dumps(constraints or {}, sort_keys=True)
+    return f"{principal}:{model}:{blob}"
 
 
 def _messages_text(messages: list[dict[str, Any]]) -> str:
