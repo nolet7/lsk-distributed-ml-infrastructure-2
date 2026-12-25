@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ai-model-serving-dev
+  namespace: argocd
+  labels:
+    plane: ai-infra-plane
+    environment: dev
+spec:
+  project: ai-infra-plane
+  source:
+    repoURL: https://github.com/nolet7/lsk-distributed-ml-infrastructure-2.git
+    targetRevision: main
+    path: ai-infra-plane/k8s/charts/ai-model-serving
+    helm:
+      valueFiles:
+        - values-dev.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ai-infra-dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,71 @@
+replicaCount: 2
+environment: dev
+
+image:
+  repository: ai-infra-plane/model-serving
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8001
+
+engine: cpu
+modelId: local-cpu-llama
+requireAuth: false
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+autoscaling:
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    prometheusAddress: http://prometheus.monitoring.svc:9090
+    query: serving_active_requests
+    threshold: "4"
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+serviceAccount:
+  create: true
+  name: ai-model-serving
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/ai-infra-dev-model-serving-irsa
+
+networkPolicy:
+  enabled: true
+  ingressNamespaces:
+    - genai-control-plane
+    - monitoring
+  egress:
+    dns: true
+    otel: true
+    prometheus: true
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilitiesDrop:
+    - ALL
+
+probes:
+  livenessPath: /healthz
+  readinessPath: /readyz

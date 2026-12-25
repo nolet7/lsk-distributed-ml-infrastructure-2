@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ai-infra-plane
+  namespace: argocd
+spec:
+  description: GitOps project for the private model serving plane
+  sourceRepos:
+    - https://github.com/nolet7/lsk-distributed-ml-infrastructure-2.git
+  destinations:
+    - namespace: ai-infra-dev
+      server: https://kubernetes.default.svc
+    - namespace: ai-infra-staging
+      server: https://kubernetes.default.svc
+    - namespace: ai-infra-prod
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

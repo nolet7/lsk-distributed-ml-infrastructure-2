@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-infra-dev
+  labels:
+    plane: ai-infra-plane
+    environment: dev
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-infra-staging
+  labels:
+    plane: ai-infra-plane
+    environment: staging
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-infra-prod
+  labels:
+    plane: ai-infra-plane
+    environment: prod
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: genai-control-plane
+  labels:
+    plane: genai-control-plane
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    plane: observability

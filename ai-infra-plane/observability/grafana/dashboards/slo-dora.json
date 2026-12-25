@@ -1,0 +1,57 @@
+{
+  "title": "AI Infra SLOs and DORA",
+  "uid": "ai-infra-slo-dora",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "tags": ["ai-infra-plane", "slo", "dora"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Availability SLI",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {
+          "expr": "serving:availability:ratio_rate5m",
+          "legendFormat": "availability"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "p95 TTFT vs 750ms SLO",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {
+          "expr": "serving:ttft_p95:5m",
+          "legendFormat": "p95 ttft"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Failover events",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {
+          "expr": "increase(serving_failovers_total[15m])",
+          "legendFormat": "{{from_replica}} -> {{to_replica}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "DORA metrics source",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {
+          "expr": "vector(0)",
+          "legendFormat": "computed from sre.dora event logs; no fabricated production values"
+        }
+      ]
+    }
+  ]
+}

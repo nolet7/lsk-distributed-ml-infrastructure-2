@@ -1,0 +1,61 @@
+{
+  "title": "AI Model Serving",
+  "uid": "ai-infra-serving",
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "tags": ["ai-infra-plane", "serving"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Request rate",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {
+          "expr": "sum by (replica_id, status) (rate(serving_requests_total[5m]))",
+          "legendFormat": "{{replica_id}} {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "p95 TTFT",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, replica_id) (rate(serving_ttft_seconds_bucket[5m])))",
+          "legendFormat": "{{replica_id}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Active requests and queue depth",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {
+          "expr": "serving_active_requests",
+          "legendFormat": "active {{replica_id}}"
+        },
+        {
+          "expr": "serving_queue_depth",
+          "legendFormat": "queue {{replica_id}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Tokens per second",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, replica_id) (rate(serving_tokens_per_second_bucket[5m])))",
+          "legendFormat": "{{replica_id}}"
+        }
+      ]
+    }
+  ]
+}

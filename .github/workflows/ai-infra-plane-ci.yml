@@ -1,0 +1,54 @@
+name: ai-infra-plane-ci
+
+on:
+  push:
+    paths:
+      - "ai-infra-plane/**"
+      - ".github/workflows/ai-infra-plane-ci.yml"
+  pull_request:
+    paths:
+      - "ai-infra-plane/**"
+      - ".github/workflows/ai-infra-plane-ci.yml"
+
+jobs:
+  cpu-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-infra-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "v3.16.2"
+      - name: Install CPU-only dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check services sandbox sre tests
+      - name: Test
+        run: pytest -q
+      - name: Helm lint and render
+        run: |
+          helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-dev.yaml
+          helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-staging.yaml
+          helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml
+          helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml > /tmp/rendered.yaml
+      - name: YAML parse rendered Helm output
+        run: python -c "import yaml, pathlib; list(yaml.safe_load_all(pathlib.Path('/tmp/rendered.yaml').read_text()))"
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive infra/terraform
+      - name: Terraform validate
+        run: |
+          for env in dev staging prod; do
+            terraform -chdir=infra/terraform/envs/$env init -backend=false -input=false
+            terraform -chdir=infra/terraform/envs/$env validate
+          done

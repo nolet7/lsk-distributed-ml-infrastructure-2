@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: ai-infra-plane
+    folder: ai-infra-plane
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

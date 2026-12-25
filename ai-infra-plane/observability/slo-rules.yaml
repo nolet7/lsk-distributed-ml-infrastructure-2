@@ -1,0 +1,42 @@
+groups:
+  - name: ai-infra-slo
+    rules:
+      - record: serving:availability:ratio_rate5m
+        expr: |
+          1 - (
+            sum(rate(serving_errors_total[5m]))
+            /
+            clamp_min(sum(rate(serving_requests_total[5m])), 1)
+          )
+      - record: serving:ttft_p95:5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(serving_ttft_seconds_bucket[5m]))
+          )
+      - alert: ServingErrorBudgetFastBurn
+        expr: |
+          (
+            sum(rate(serving_errors_total[1h]))
+            /
+            clamp_min(sum(rate(serving_requests_total[1h])), 1)
+          ) > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Availability error budget is burning 14.4x over 1h
+          runbook: ai-infra-plane/sre/runbooks/model-serving-outage.md
+      - alert: ServingErrorBudgetSlowBurn
+        expr: |
+          (
+            sum(rate(serving_errors_total[6h]))
+            /
+            clamp_min(sum(rate(serving_requests_total[6h])), 1)
+          ) > (6 * 0.005)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Availability error budget is burning 6x over 6h
+          runbook: ai-infra-plane/sre/runbooks/latency-slo-breach.md
