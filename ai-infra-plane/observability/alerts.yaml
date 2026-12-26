@@ -1,0 +1,59 @@
+groups:
+  - name: ai-infra-serving
+    rules:
+      - alert: ModelServingDown
+        expr: up{job="ai-model-serving"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Model serving replica is down
+          runbook: ai-infra-plane/sre/runbooks/model-serving-outage.md
+      - alert: ModelServingHighErrorRate
+        expr: |
+          (
+            sum(rate(serving_requests_total[5m])) > 0
+          )
+          and
+          (
+            sum(rate(serving_errors_total[5m]))
+            /
+            sum(rate(serving_requests_total[5m]))
+            > 0.05
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Serving error rate exceeded 5 percent
+          runbook: ai-infra-plane/sre/runbooks/model-serving-outage.md
+      - alert: ModelServingLatencySLOBreach
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(serving_ttft_seconds_bucket[5m]))
+          ) > 0.75
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: p95 TTFT exceeded the 750ms SLO
+          runbook: ai-infra-plane/sre/runbooks/latency-slo-breach.md
+      - alert: CanaryRollbackRecommended
+        expr: |
+          (
+            sum(rate(serving_requests_total{replica_id=~"canary.*"}[5m])) > 0
+          )
+          and
+          (
+            sum(rate(serving_errors_total{replica_id=~"canary.*"}[5m]))
+            /
+            sum(rate(serving_requests_total{replica_id=~"canary.*"}[5m]))
+            > 0.02
+          )
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: Canary error budget is burning; abort the rollout
+          runbook: ai-infra-plane/sre/runbooks/canary-rollback.md

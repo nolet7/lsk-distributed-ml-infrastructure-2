@@ -1,0 +1,24 @@
+replicaCount: 2
+environment: staging
+
+autoscaling:
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  keda:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    prometheusAddress: http://prometheus.monitoring.svc:9090
+    query: serving_active_requests
+    threshold: "6"
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/ai-infra-staging-model-serving-irsa

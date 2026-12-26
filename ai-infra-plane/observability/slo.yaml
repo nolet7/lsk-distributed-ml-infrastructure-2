@@ -1,0 +1,35 @@
+service: ai-model-serving
+window: 30d
+objectives:
+  - name: availability
+    description: Successful chat completions over total chat completions.
+    target: 0.995
+    sli: |
+      (
+        1 - (
+          sum(rate(serving_errors_total[30d]))
+          /
+          sum(rate(serving_requests_total[30d]))
+        )
+      )
+      and
+      sum(rate(serving_requests_total[30d])) > 0
+  - name: p95_ttft
+    description: 95th percentile time-to-first-token stays under 750ms.
+    target_seconds: 0.75
+    sli: |
+      histogram_quantile(
+        0.95,
+        sum by (le) (rate(serving_ttft_seconds_bucket[30d]))
+      )
+error_budget:
+  availability: 0.005
+  burn_rate_alerts:
+    - name: fast_burn
+      window: 1h
+      burn_rate: 14.4
+      severity: critical
+    - name: slow_burn
+      window: 6h
+      burn_rate: 6
+      severity: warning

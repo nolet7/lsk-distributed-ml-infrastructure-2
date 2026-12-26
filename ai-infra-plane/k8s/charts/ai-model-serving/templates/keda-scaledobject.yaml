@@ -1,0 +1,20 @@
+{{- if .Values.autoscaling.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "ai-model-serving.fullname" . }}
+  labels:
+    {{- include "ai-model-serving.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "ai-model-serving.fullname" . }}
+  minReplicaCount: {{ .Values.autoscaling.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.keda.maxReplicas }}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.autoscaling.keda.prometheusAddress | quote }}
+        metricName: serving_active_requests
+        query: {{ .Values.autoscaling.keda.query | quote }}
+        threshold: {{ .Values.autoscaling.keda.threshold | quote }}
+{{- end }}
