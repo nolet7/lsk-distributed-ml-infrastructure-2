@@ -11,10 +11,16 @@ groups:
           runbook: ai-infra-plane/sre/runbooks/model-serving-outage.md
       - alert: ModelServingHighErrorRate
         expr: |
-          sum(rate(serving_errors_total[5m]))
-          /
-          clamp_min(sum(rate(serving_requests_total[5m])), 1)
-          > 0.05
+          (
+            sum(rate(serving_requests_total[5m])) > 0
+          )
+          and
+          (
+            sum(rate(serving_errors_total[5m]))
+            /
+            sum(rate(serving_requests_total[5m]))
+            > 0.05
+          )
         for: 5m
         labels:
           severity: warning
@@ -35,10 +41,16 @@ groups:
           runbook: ai-infra-plane/sre/runbooks/latency-slo-breach.md
       - alert: CanaryRollbackRecommended
         expr: |
-          sum(rate(serving_errors_total{replica_id=~"canary.*"}[5m]))
-          /
-          clamp_min(sum(rate(serving_requests_total{replica_id=~"canary.*"}[5m])), 1)
-          > 0.02
+          (
+            sum(rate(serving_requests_total{replica_id=~"canary.*"}[5m])) > 0
+          )
+          and
+          (
+            sum(rate(serving_errors_total{replica_id=~"canary.*"}[5m]))
+            /
+            sum(rate(serving_requests_total{replica_id=~"canary.*"}[5m]))
+            > 0.02
+          )
         for: 3m
         labels:
           severity: critical

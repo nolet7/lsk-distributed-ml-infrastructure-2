@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from services.model_serving.engines.base import GenerationResult
@@ -19,6 +20,13 @@ def _prompt_text(messages: list[dict[str, Any]]) -> str:
 
 def _tokenize(text: str) -> list[str]:
     return [token for token in text.split() if token]
+
+
+def iter_preserving_chunks(text: str) -> Iterator[str]:
+    """Yield chunks that concatenate back to the original completion text."""
+    if not text:
+        return
+    yield from (match.group(0) for match in re.finditer(r"\S+\s*|\s+", text))
 
 
 class CpuEngine:
@@ -75,7 +83,7 @@ class CpuEngine:
             temperature=temperature,
             max_tokens=max_tokens,
         )
-        for token in _tokenize(result.content):
+        for chunk in iter_preserving_chunks(result.content):
             if self.token_delay_s:
                 await asyncio.sleep(self.token_delay_s)
-            yield token + " "
+            yield chunk

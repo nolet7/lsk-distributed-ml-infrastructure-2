@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from services.model_serving.engines.base import EngineError, GenerationResult
-from services.model_serving.engines.cpu import CpuEngine, _tokenize
+from services.model_serving.engines.cpu import CpuEngine, _tokenize, iter_preserving_chunks
 
 
 class VllmEngine:
@@ -118,5 +118,5 @@ class VllmEngine:
             temperature=temperature,
             max_tokens=max_tokens,
         )
-        for token in _tokenize(result.content):
-            yield token + " "
+        for chunk in iter_preserving_chunks(result.content):
+            yield chunk

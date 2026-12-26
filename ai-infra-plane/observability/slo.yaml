@@ -5,11 +5,15 @@ objectives:
     description: Successful chat completions over total chat completions.
     target: 0.995
     sli: |
-      1 - (
-        sum(rate(serving_errors_total[30d]))
-        /
-        clamp_min(sum(rate(serving_requests_total[30d])), 1)
+      (
+        1 - (
+          sum(rate(serving_errors_total[30d]))
+          /
+          sum(rate(serving_requests_total[30d]))
+        )
       )
+      and
+      sum(rate(serving_requests_total[30d])) > 0
   - name: p95_ttft
     description: 95th percentile time-to-first-token stays under 750ms.
     target_seconds: 0.75

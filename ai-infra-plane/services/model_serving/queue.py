@@ -28,8 +28,7 @@ class RequestGate:
     def waiting(self) -> int:
         return self._waiting
 
-    @asynccontextmanager
-    async def acquire(self) -> AsyncIterator[None]:
+    async def acquire_slot(self) -> None:
         async with self._lock:
             if self._waiting >= self.max_queue and self._semaphore.locked():
                 raise QueueFullError("serving queue is full")
@@ -42,7 +41,14 @@ class RequestGate:
         finally:
             async with self._lock:
                 self._waiting = max(0, self._waiting - 1)
+
+    def release_slot(self) -> None:
+        self._semaphore.release()
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[None]:
+        await self.acquire_slot()
         try:
             yield
         finally:
-            self._semaphore.release()
+            self.release_slot()

@@ -69,3 +69,22 @@ def test_dora_tracker_uses_recorded_events_only() -> None:
     assert report.change_failure_rate == 0.5
     assert report.lead_time_hours == 5.0
     assert report.mttr_hours == 2.0
+    streamed = compute_dora(
+        iter(
+            [
+                {
+                    "type": "deployment",
+                    "timestamp": "2026-01-01T00:00:00Z",
+                    "committed_at": "2025-12-31T20:00:00Z",
+                    "failed": False,
+                },
+                {
+                    "type": "incident",
+                    "started_at": "2026-01-02T01:00:00Z",
+                    "resolved_at": "2026-01-02T03:00:00Z",
+                },
+            ]
+        )
+    )
+    assert streamed.sample_sizes["incidents"] == 1
+    assert streamed.mttr_hours == 2.0

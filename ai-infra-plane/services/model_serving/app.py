@@ -167,71 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="replica unavailable")
         engine_name = getattr(engine, "name", settings.engine)
         try:
-            async with gate.acquire():
-                metrics.active_requests.labels(replica_id=settings.replica_id).inc()
-                metrics.queue_depth.labels(replica_id=settings.replica_id).set(gate.waiting)
-                if payload.stream:
-                    completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-                    created = int(time.time())
-                    return StreamingResponse(
-                        _stream_completion(payload, completion_id, created),
-                        media_type="text/event-stream",
-                    )
-                started = time.perf_counter()
-                try:
-                    result = await engine.generate(
-                        model=payload.model or settings.model_id,
-                        messages=_messages_as_dicts(payload),
-                        temperature=payload.temperature,
-                        max_tokens=payload.max_tokens,
-                    )
-                except EngineError as exc:
-                    metrics.active_requests.labels(replica_id=settings.replica_id).dec()
-                    metrics.errors_total.labels(
-                        reason="engine_error", replica_id=settings.replica_id
-                    ).inc()
-                    metrics.requests_total.labels(
-                        status="error", replica_id=settings.replica_id, engine=engine_name
-                    ).inc()
-                    raise HTTPException(status_code=503, detail=str(exc)) from exc
-                elapsed = max(time.perf_counter() - started, 1e-6)
-                metrics.ttft_seconds.labels(
-                    replica_id=settings.replica_id, engine=result.engine
-                ).observe(elapsed)
-                metrics.tokens_per_second.labels(
-                    replica_id=settings.replica_id, engine=result.engine
-                ).observe(result.completion_tokens / elapsed)
-                metrics.latency_seconds.labels(
-                    replica_id=settings.replica_id, engine=result.engine
-                ).observe(elapsed)
-                metrics.requests_total.labels(
-                    status="ok", replica_id=settings.replica_id, engine=result.engine
-                ).inc()
-                metrics.active_requests.labels(replica_id=settings.replica_id).dec()
-                body = ChatCompletionResponse(
-                    id=f"chatcmpl-{uuid.uuid4().hex[:12]}",
-                    created=int(time.time()),
-                    model=payload.model or settings.model_id,
-                    choices=[
-                        {
-                            "index": 0,
-                            "message": {"role": "assistant", "content": result.content},
-                            "finish_reason": result.finish_reason,
-                        }
-                    ],
-                    usage=Usage(
-                        prompt_tokens=result.prompt_tokens,
-                        completion_tokens=result.completion_tokens,
-                        total_tokens=result.prompt_tokens + result.completion_tokens,
-                    ),
-                    replica_id=settings.replica_id,
-                    degraded=result.degraded,
-                    engine=result.engine,
-                )
-                headers = {}
-                if result.degraded:
-                    headers["X-Serving-Degraded"] = "cpu"
-                return JSONResponse(content=body.model_dump(), headers=headers)
+            await gate.acquire_slot()
         except QueueFullError as exc:
             metrics.errors_total.labels(reason="queue_full", replica_id=settings.replica_id).inc()
             raise HTTPException(status_code=429, detail=str(exc)) from exc
@@ -240,6 +176,79 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 reason="queue_timeout", replica_id=settings.replica_id
             ).inc()
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        metrics.active_requests.labels(replica_id=settings.replica_id).inc()
+        metrics.queue_depth.labels(replica_id=settings.replica_id).set(gate.waiting)
+        if payload.stream:
+            completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            created = int(time.time())
+
+            async def _guarded_stream() -> AsyncIterator[bytes]:
+                try:
+                    async for chunk in _stream_completion(payload, completion_id, created):
+                        yield chunk
+                finally:
+                    gate.release_slot()
+
+            return StreamingResponse(_guarded_stream(), media_type="text/event-stream")
+
+        started = time.perf_counter()
+        try:
+            try:
+                result = await engine.generate(
+                    model=payload.model or settings.model_id,
+                    messages=_messages_as_dicts(payload),
+                    temperature=payload.temperature,
+                    max_tokens=payload.max_tokens,
+                )
+            except EngineError as exc:
+                metrics.errors_total.labels(
+                    reason="engine_error", replica_id=settings.replica_id
+                ).inc()
+                metrics.requests_total.labels(
+                    status="error", replica_id=settings.replica_id, engine=engine_name
+                ).inc()
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            elapsed = max(time.perf_counter() - started, 1e-6)
+            metrics.ttft_seconds.labels(
+                replica_id=settings.replica_id, engine=result.engine
+            ).observe(elapsed)
+            metrics.tokens_per_second.labels(
+                replica_id=settings.replica_id, engine=result.engine
+            ).observe(result.completion_tokens / elapsed)
+            metrics.latency_seconds.labels(
+                replica_id=settings.replica_id, engine=result.engine
+            ).observe(elapsed)
+            metrics.requests_total.labels(
+                status="ok", replica_id=settings.replica_id, engine=result.engine
+            ).inc()
+            body = ChatCompletionResponse(
+                id=f"chatcmpl-{uuid.uuid4().hex[:12]}",
+                created=int(time.time()),
+                model=payload.model or settings.model_id,
+                choices=[
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": result.content},
+                        "finish_reason": result.finish_reason,
+                    }
+                ],
+                usage=Usage(
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                    total_tokens=result.prompt_tokens + result.completion_tokens,
+                ),
+                replica_id=settings.replica_id,
+                degraded=result.degraded,
+                engine=result.engine,
+            )
+            headers = {}
+            if result.degraded:
+                headers["X-Serving-Degraded"] = "cpu"
+            return JSONResponse(content=body.model_dump(), headers=headers)
+        finally:
+            metrics.active_requests.labels(replica_id=settings.replica_id).dec()
+            gate.release_slot()
 
     return app
 

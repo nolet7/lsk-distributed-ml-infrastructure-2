@@ -32,8 +32,9 @@ class DoraReport:
 
 
 def compute_dora(events: Iterable[dict[str, Any]]) -> DoraReport:
-    deployments = [event for event in events if event.get("type") == "deployment"]
-    incidents = [event for event in events if event.get("type") == "incident"]
+    recorded = list(events)
+    deployments = [event for event in recorded if event.get("type") == "deployment"]
+    incidents = [event for event in recorded if event.get("type") == "incident"]
     if not deployments:
         return DoraReport(0.0, None, 0.0, None, {"deployments": 0, "incidents": len(incidents)})
 

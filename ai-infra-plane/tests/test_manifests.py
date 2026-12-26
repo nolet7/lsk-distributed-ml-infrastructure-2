@@ -115,6 +115,13 @@ def test_slo_and_runbooks_exist() -> None:
     slo = yaml.safe_load((ROOT / "observability" / "slo.yaml").read_text())
     names = {item["name"] for item in slo["objectives"]}
     assert names == {"availability", "p95_ttft"}
+    for relative in (
+        "observability/alerts.yaml",
+        "observability/slo.yaml",
+        "observability/slo-rules.yaml",
+        "k8s/rollouts/analysis-template.yaml",
+    ):
+        assert "clamp_min" not in (ROOT / relative).read_text()
     runbooks = ROOT / "sre" / "runbooks"
     for name in ("model-serving-outage.md", "canary-rollback.md", "latency-slo-breach.md"):
         assert (runbooks / name).is_file()
