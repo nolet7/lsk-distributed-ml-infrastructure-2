@@ -8,6 +8,8 @@ ENV PYTHONPATH=/app
 COPY pyproject.toml README.md ./
 COPY services ./services
 COPY evals ./evals
+COPY sdk ./sdk
+COPY catalog ./catalog
 COPY observability ./observability
 
 RUN pip install --no-cache-dir \
@@ -26,6 +28,8 @@ RUN pip install --no-cache-dir \
     "websockets>=13.0" \
     "numpy>=1.26.0" \
     "python-multipart>=0.0.12" \
+    "psycopg[binary]>=3.2.0" \
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0" \
     "langgraph>=0.2.0"
 
 EXPOSE 8080

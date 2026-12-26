@@ -6,6 +6,7 @@ from services.agent_runtime.hitl import HitlStore
 from services.agent_runtime.rag import PermissionAwareRAG
 from services.agent_runtime.runtime import AgentRuntime
 from services.agent_runtime.sandbox import ToolSandbox
+from services.agent_runtime.vectorstore import build_vector_store
 from services.common.cache import ResponseCache, build_cache_backend
 from services.common.config import Settings, get_settings
 from services.common.cost import CostLedger
@@ -78,7 +79,11 @@ class Platform:
             policy=self.policy,
             cache_enabled=self.settings.cache_enabled,
         )
-        self.rag = PermissionAwareRAG()
+        self.vector_store = build_vector_store(
+            self.settings.qdrant_url,
+            self.settings.pgvector_dsn,
+        )
+        self.rag = PermissionAwareRAG(store=self.vector_store)
         if self.settings.rag_seed_path.exists():
             self.rag.load_seed(self.settings.rag_seed_path)
         self.registry = default_registry()

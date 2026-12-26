@@ -75,7 +75,12 @@ class PermissionAwareRAG:
             visible_ids = {chunk.chunk_id for chunk in visible}
             vector_hits = [
                 chunk
-                for chunk, _score in self.store.search(query_vec, k=max(k * 3, 6))
+                for chunk, _score in self.store.search(
+                    query_vec,
+                    k=max(k * 3, 6),
+                    acl_groups=allowed_groups,
+                    collections=allowed_cols,
+                )
                 if chunk.chunk_id in visible_ids
             ]
             # Reciprocal rank fusion

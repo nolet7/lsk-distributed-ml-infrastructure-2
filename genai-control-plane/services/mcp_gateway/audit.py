@@ -1,4 +1,4 @@
-"""Immutable structured audit log for MCP tool calls."""
+"""Append-only structured JSONL audit log for MCP tool calls."""
 
 from __future__ import annotations
 

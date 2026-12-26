@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from pydantic import BaseModel, Field
@@ -17,6 +17,7 @@ from services.common.telemetry import recorded_spans
 from services.guardrails.pipeline import GuardrailBlocked, inspect_input, inspect_output
 from services.guardrails.schema import SchemaValidationError, validate_json_schema
 from services.llm_gateway.schemas import ChatCompletionRequest
+from services.mcp_gateway.jsonrpc import PARSE_ERROR, handle_rpc, rpc_error
 from services.platform import get_platform, reset_platform
 
 app = FastAPI(title="Enterprise GenAI Control Plane", version="1.0.0")
@@ -58,11 +59,13 @@ class RagQuery(BaseModel):
 class AgentRunRequest(BaseModel):
     query: str
     model: str = "mock-chat"
+    prompt_id: str | None = None
+    prompt_version: str | None = None
 
 
 class ApprovalDecision(BaseModel):
     approve: bool
-    decided_by: str = "human-reviewer"
+    decided_by: str | None = None
 
 
 @app.get("/health")
@@ -225,6 +228,25 @@ def mcp_call(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/mcp/rpc")
+async def mcp_rpc(
+    request: Request,
+    principal: Principal = Depends(current_principal),
+) -> JSONResponse:
+    platform = get_platform()
+    try:
+        request_body = await request.json()
+    except Exception:
+        return JSONResponse(rpc_error(None, PARSE_ERROR, "Parse error"))
+    payload = handle_rpc(
+        request_body,
+        principal=principal,
+        mcp=platform.mcp,
+        rag_search=platform.rag.retrieve,
+    )
+    return JSONResponse(payload)
+
+
 @app.get("/mcp/audit")
 def mcp_audit(principal: Principal = Depends(current_principal)) -> dict[str, Any]:
     if "platform-admin" not in principal.groups:
@@ -249,11 +271,42 @@ async def agent_run(
 ) -> dict[str, Any]:
     platform = get_platform()
     try:
-        return await platform.agent.run(body.query, principal, body.model)
+        return await platform.agent.run(
+            body.query,
+            principal,
+            body.model,
+            prompt_id=body.prompt_id,
+            prompt_version=body.prompt_version,
+        )
     except GuardrailBlocked as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/agents/approvals")
+def list_approvals(principal: Principal = Depends(current_principal)) -> dict[str, Any]:
+    groups = set(principal.groups)
+    if "platform-admin" not in groups and "reviewer" not in groups:
+        raise HTTPException(status_code=403, detail="listing approvals requires reviewer role")
+    platform = get_platform()
+    items = []
+    for item in platform.hitl.list_all():
+        items.append(
+            {
+                "approval_id": item.approval_id,
+                "subject": item.subject,
+                "key_id": item.key_id,
+                "tool": item.tool,
+                "arguments": item.arguments,
+                "status": item.status,
+                "created_at": item.created_at,
+                "decided_by": item.decided_by,
+            }
+        )
+    return {"approvals": items}
 
 
 @app.post("/v1/agents/approvals/{approval_id}")
@@ -265,10 +318,30 @@ async def agent_approve(
     platform = get_platform()
     try:
         return await platform.agent.resume_after_approval(
-            approval_id, body.decided_by, body.approve, principal
+            approval_id, body.approve, principal
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/v1/prompts")
+def list_prompts(principal: Principal = Depends(current_principal)) -> dict[str, Any]:
+    from evals.registry import load_prompts
+
+    platform = get_platform()
+    return {
+        "prompts": [
+            {
+                "id": item.get("id"),
+                "version": item.get("version"),
+                "status": item.get("status"),
+                "rollback_to": item.get("rollback_to"),
+            }
+            for item in load_prompts(platform.settings.prompts_dir)
+        ]
+    }
 
 
 @app.get("/v1/traces")
