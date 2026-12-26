@@ -19,6 +19,7 @@ helm-lint:
 	helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-dev.yaml
 	helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-staging.yaml
 	helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml
+	helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-gpu-vllm.yaml
 	helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml >/dev/null
 
 terraform-fmt:

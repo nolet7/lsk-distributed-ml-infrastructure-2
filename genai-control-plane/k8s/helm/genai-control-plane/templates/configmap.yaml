@@ -11,3 +11,10 @@ data:
   GCP_OTEL_ENABLED: {{ .Values.config.otelEnabled | quote }}
   GCP_VLLM_BASE_URL: {{ .Values.config.vllmBaseUrl | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otlpEndpoint | quote }}
+  GCP_STRICT_BACKENDS: {{ .Values.config.strictBackends | quote }}
+  GCP_SANDBOX_MODE: {{ .Values.config.sandboxMode | quote }}
+  {{- if .Values.config.oidcJwksUrl }}
+  GCP_OIDC_JWKS_URL: {{ .Values.config.oidcJwksUrl | quote }}
+  GCP_OIDC_ISSUER: {{ .Values.config.oidcIssuer | quote }}
+  GCP_OIDC_AUDIENCE: {{ .Values.config.oidcAudience | quote }}
+  {{- end }}

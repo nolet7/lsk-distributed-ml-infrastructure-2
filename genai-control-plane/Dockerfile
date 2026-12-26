@@ -30,6 +30,9 @@ RUN pip install --no-cache-dir \
     "python-multipart>=0.0.12" \
     "psycopg[binary]>=3.2.0" \
     "opentelemetry-exporter-otlp-proto-http>=1.27.0" \
+    "boto3>=1.35.0" \
+    "PyJWT[crypto]>=2.9.0" \
+    "cryptography>=43.0.0" \
     "langgraph>=0.2.0" \
     && useradd --create-home --uid 10001 --shell /usr/sbin/nologin controlplane \
     && mkdir -p /app/data \

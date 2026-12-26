@@ -46,12 +46,13 @@ jobs:
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-dev.yaml
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-staging.yaml
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml
+          helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-gpu-vllm.yaml
           helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml > /tmp/rendered.yaml
       - name: YAML parse rendered Helm output
         run: python -c "import yaml, pathlib; list(yaml.safe_load_all(pathlib.Path('/tmp/rendered.yaml').read_text()))"
       - name: kubeconform rendered Helm manifests
         run: |
-          for values in values.yaml values-dev.yaml values-staging.yaml values-prod.yaml; do
+          for values in values.yaml values-dev.yaml values-staging.yaml values-prod.yaml values-gpu-vllm.yaml; do
             helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/$values \
               | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0
           done

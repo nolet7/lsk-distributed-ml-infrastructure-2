@@ -193,7 +193,7 @@ terraform output s3_endpoint_id
 
 ### A3. Configure kubectl
 
-Run this from a host that can reach the private EKS API:
+The EKS API endpoint is private (`endpoint_public_access = false`). Reach it from a bastion in the VPC, AWS Systems Manager Session Manager port forwarding to a jump host, or a VPN/Direct Connect path. Then:
 
 ```bash
 aws eks update-kubeconfig \
@@ -213,6 +213,7 @@ Control-plane secrets map to real settings in `genai-control-plane/services/comm
 
 ```bash
 kubectl -n genai-control-plane create secret generic genai-control-plane-secrets \
+  --from-literal=GCP_DATABASE_URL='postgresql://USER:PASSWORD@postgres.genai-control-plane.svc.cluster.local:5432/genai' \
   --from-literal=GCP_REDIS_URL='redis://redis.genai-control-plane.svc.cluster.local:6379/0' \
   --from-literal=GCP_QDRANT_URL='http://qdrant.genai-control-plane.svc.cluster.local:6333' \
   --from-literal=GCP_PGVECTOR_DSN='' \
@@ -222,11 +223,13 @@ kubectl -n genai-control-plane create secret generic genai-control-plane-secrets
   --from-literal=ANTHROPIC_API_KEY=''
 ```
 
-Leave `GCP_REDIS_URL`, `GCP_QDRANT_URL`, and `GCP_PGVECTOR_DSN` empty to keep the in-memory cache and vector store. Redis, Qdrant, and PostgreSQL are operator-managed; this repository does not ship charts for them. Compose uses Redis and Qdrant locally (`genai-control-plane/docker-compose.yml`). The control-plane NetworkPolicy allows egress to those backends in the release namespace on ports `6379`, `6333`/`6334`, and `5432`, and HTTPS (`443`) for OpenAI and Anthropic. Add extra namespaces with `networkPolicy.backingServiceNamespaces` when the stores live elsewhere. `build_cache_backend()` and `build_vector_store()` fall back to process-local memory if a configured backend is unreachable, so confirm the NetworkPolicy path before treating Redis or Qdrant as shared.
+Leave `GCP_REDIS_URL`, `GCP_QDRANT_URL`, and `GCP_PGVECTOR_DSN` empty to keep the in-memory cache and vector store. Local/CI defaults `GCP_DATABASE_URL` to SQLite. Production must set `GCP_DATABASE_URL` to operator-managed PostgreSQL so issued keys, HITL approvals, the cost ledger, and the audit log are shared across replicas. Redis, Qdrant, and PostgreSQL are operator-managed; this repository does not ship charts for them. Compose uses Redis and Qdrant locally (`genai-control-plane/docker-compose.yml`). The control-plane NetworkPolicy allows egress to those backends in the release namespace on ports `6379`, `6333`/`6334`, and `5432`, and HTTPS (`443`) for OpenAI and Anthropic. Add extra namespaces with `networkPolicy.backingServiceNamespaces` when the stores live elsewhere.
+
+`values-prod.yaml` sets `GCP_STRICT_BACKENDS=true`. `/readyz` then returns 503 when PostgreSQL, Redis, or a configured vector store is unreachable instead of silently falling back to memory.
 
 If you set `requireAuth: true` on the serving chart, also create the serving API key (`AIP_API_KEY` in `ai-infra-plane/.env.example`). The default chart values keep `requireAuth: false`.
 
-OTLP export uses `OTEL_EXPORTER_OTLP_ENDPOINT` (see `genai-control-plane/.env.example`). The control-plane chart sets that ConfigMap key to `http://otel-collector.monitoring.svc.cluster.local:4318`, matching the collector HTTP receiver in `ai-infra-plane/observability/otel-collector.yaml`. Deploy the collector into `monitoring` before expecting exported traces. Prometheus scrape annotations on both Deployments use `/metrics`.
+OTLP export uses `OTEL_EXPORTER_OTLP_ENDPOINT` (see `genai-control-plane/.env.example` and `ai-infra-plane/.env.example`). Both Helm charts set that ConfigMap key to `http://otel-collector.monitoring.svc.cluster.local:4318`, matching the collector HTTP receiver in `ai-infra-plane/observability/otel-collector.yaml`. Deploy the collector, Prometheus (`ai-infra-plane/observability/prometheus.yml` and `genai-control-plane/observability/prometheus.yml`), and Grafana into `monitoring` before expecting scraped metrics or exported traces. Prometheus scrape annotations on both Deployments use `/metrics`.
 
 ### A5. Deploy ai-infra-plane with Helm
 
@@ -258,7 +261,18 @@ kubectl apply -f ai-infra-plane/k8s/rollouts/analysis-template.yaml
 kubectl apply -f ai-infra-plane/k8s/rollouts/canary-rollout.yaml
 ```
 
-`application.yaml` syncs `ai-infra-plane/k8s/charts/ai-model-serving` with `values-dev.yaml` into `ai-infra-dev`. The ApplicationSet covers `dev` / `staging` / `prod`. The canary Rollout shifts 10/25/50/100 and uses `ai-infra-plane/k8s/rollouts/analysis-template.yaml`. Point the Rollout image at your ECR URI before applying it in a real account; the checked-in file uses `ai-infra-plane/model-serving:1.0.0`.
+`application.yaml` syncs `ai-infra-plane/k8s/charts/ai-model-serving` with `values-dev.yaml` into `ai-infra-dev`. The ApplicationSet covers `dev` / `staging` / `prod`. Staging and prod enable KEDA and disable chart HPA so only one autoscaler owns the Deployment. The canary Rollout shifts 10/25/50/100 and uses `ai-infra-plane/k8s/rollouts/analysis-template.yaml`. Replace `IMAGE_REGISTRY` in `canary-rollout.yaml` with your ECR or Artifact Registry host before applying it.
+
+Optional GPU vLLM profile (not used by CI):
+
+```bash
+helm upgrade --install ai-model-serving \
+  ai-infra-plane/k8s/charts/ai-model-serving \
+  --namespace ai-infra-prod \
+  -f ai-infra-plane/k8s/charts/ai-model-serving/values-gpu-vllm.yaml
+```
+
+That overlay runs `vllm/vllm-openai` on nodes labeled `workload.ai/pool=gpu`.
 
 ### A6. Deploy genai-control-plane with Helm
 
@@ -283,9 +297,21 @@ kubectl -n genai-control-plane rollout status deploy/genai-control-plane
 kubectl -n genai-control-plane get svc genai-control-plane
 ```
 
-Prod overlay: `values-prod.yaml`, which points `GCP_VLLM_BASE_URL` at the `ai-infra-prod` Service.
+Prod overlay: `values-prod.yaml` (`replicaCount: 2`, HPA `minReplicas: 2`, `maxReplicas: 6`, `PDB minAvailable: 1`, `GCP_STRICT_BACKENDS=true`, `GCP_SANDBOX_MODE=subprocess`). It points `GCP_VLLM_BASE_URL` at the `ai-infra-prod` Service. Shared state lives in PostgreSQL (`GCP_DATABASE_URL`) and Redis (`GCP_REDIS_URL`).
 
-Keep the control-plane replica count and HPA maximum at `1`. `IdentityStore`, `HitlStore`, the rate limiter, and the cost ledger are process-local (`genai-control-plane/services/platform.py`). Redis shares only the response cache. Seeded keys from `services/common/policy.yaml` work on every replica, but a key issued through `/v1/keys/from-oidc` and a HITL approval created on one replica are invisible to another.
+Optional TLS Ingress (disabled by default):
+
+```bash
+helm upgrade --install genai-control-plane \
+  genai-control-plane/k8s/helm/genai-control-plane \
+  --namespace genai-control-plane \
+  -f genai-control-plane/k8s/helm/genai-control-plane/values-prod.yaml \
+  --set ingress.enabled=true \
+  --set ingress.host=genai.examplecorp.com \
+  --set ingress.tlsSecret=genai-control-plane-tls
+```
+
+Set `GCP_OIDC_JWKS_URL`, `GCP_OIDC_ISSUER`, and `GCP_OIDC_AUDIENCE` in the ConfigMap values when you want JWT verification. HMAC assertion mode remains the local fallback when JWKS is unset.
 
 ### A7. Post-deploy verification
 
@@ -436,7 +462,7 @@ terraform plan \
   -var="namespace=ai-infra-dev" \
   -var="service_account=ai-model-serving"
 
-# BILLABLE. Creates VPC, GKE, node pool, and Workload Identity binding.
+# BILLABLE. Creates VPC, Cloud Router, Cloud NAT, GKE, node pool, and Workload Identity binding.
 terraform apply \
   -var="project_id=${GCP_PROJECT}" \
   -var="region=${GCP_REGION}" \
@@ -453,9 +479,11 @@ terraform output cluster_name
 terraform output serving_service_account
 terraform output workload_identity_pool
 terraform output network_name
+terraform output router_name
+terraform output nat_name
 ```
 
-The GKE API is private. Use a bastion or IAP tunnel that can reach the private endpoint.
+The GKE API is private (`enable_private_endpoint = true`). Reach it through Identity-Aware Proxy TCP forwarding, a bastion in the VPC, or Cloud Interconnect/VPN. Cloud NAT (`google_compute_router` + `google_compute_router_nat`) gives private nodes outbound HTTPS to OpenAI, Anthropic, and Bedrock.
 
 ### B3. Configure kubectl
 
@@ -474,6 +502,7 @@ kubectl get nodes
 kubectl apply -f ai-infra-plane/k8s/namespaces.yaml
 
 kubectl -n genai-control-plane create secret generic genai-control-plane-secrets \
+  --from-literal=GCP_DATABASE_URL='postgresql://USER:PASSWORD@postgres.genai-control-plane.svc.cluster.local:5432/genai' \
   --from-literal=GCP_REDIS_URL='' \
   --from-literal=GCP_QDRANT_URL='' \
   --from-literal=GCP_PGVECTOR_DSN='' \
@@ -539,13 +568,14 @@ Delete Artifact Registry images and any GCS state bucket you created. Confirm th
 ## Production hardening checklist
 
 - [ ] Both images run as non-root UID `10001` (`genai-control-plane/Dockerfile`, `ai-infra-plane/Dockerfile`). Chart security contexts set `runAsNonRoot`, read-only root filesystem, and drop `ALL` capabilities.
-- [ ] Keep `genai-control-plane` at one replica until identity, HITL, rate-limit, and cost-ledger state are shared. Chart defaults and `values-prod.yaml` pin `replicaCount` and HPA max to `1`.
+- [ ] Production control plane uses `values-prod.yaml`: `replicaCount: 2`, HPA 2–6, `GCP_DATABASE_URL` on PostgreSQL, `GCP_REDIS_URL` for shared rate limits, `GCP_STRICT_BACKENDS=true`, and `GCP_SANDBOX_MODE=subprocess`.
 - [ ] NetworkPolicies are enabled on both charts. Serving allows ingress from `genai-control-plane` and `monitoring`. Control plane allows egress to the serving namespace on port `8001`, to `monitoring` on `4317`/`4318`/`9090`, to Redis/Qdrant/PostgreSQL in the release namespace, and to HTTPS providers on `443`.
 - [ ] AWS: replace the placeholder IRSA annotation with `serving_irsa_role_arn`. IRSA currently binds only `ai-model-serving` in `ai-infra-{dev,staging,prod}`.
 - [ ] GCP: bind Workload Identity with `iam.gke.io/gcp-service-account` set to `serving_service_account`. Re-apply Terraform with `namespace` matching the target serving namespace.
-- [ ] Store `GCP_REDIS_URL`, `GCP_QDRANT_URL`, `GCP_PGVECTOR_DSN`, `GCP_OIDC_HMAC_SECRET`, `GCP_VLLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and optional `AIP_API_KEY` in AWS Secrets Manager or GCP Secret Manager. Sync them with External Secrets Operator into `genai-control-plane-secrets`. Do not commit secret values.
-- [ ] Terminate TLS at an ingress or gateway in front of Service `genai-control-plane` port `8080`. Keep Architecture 2 ClusterIP-only.
-- [ ] Restrict EKS/GKE API access to the private endpoint path used by operators.
+- [ ] Store `GCP_DATABASE_URL`, `GCP_REDIS_URL`, `GCP_QDRANT_URL`, `GCP_PGVECTOR_DSN`, `GCP_OIDC_HMAC_SECRET`, `GCP_VLLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and optional `AIP_API_KEY` in AWS Secrets Manager or GCP Secret Manager. Sync them with External Secrets Operator into `genai-control-plane-secrets`. Do not commit secret values.
+- [ ] Enable the chart Ingress (`ingress.enabled=true`) with a TLS secret, or terminate TLS at another gateway in front of Service `genai-control-plane` port `8080`. Keep Architecture 2 ClusterIP-only.
+- [ ] Configure `GCP_OIDC_JWKS_URL`, `GCP_OIDC_ISSUER`, and `GCP_OIDC_AUDIENCE` for production JWT verification.
+- [ ] Restrict EKS access through SSM/bastion and GKE access through IAP/bastion. Confirm GCP Cloud NAT is present for private-node egress.
 - [ ] Point `OTEL_EXPORTER_OTLP_ENDPOINT` at a collector you operate. Import the Grafana dashboards listed in A7.
 - [ ] Alert on the serving SLOs in `ai-infra-plane/observability/slo.yaml`: availability `0.995` and p95 TTFT `0.75` seconds. Burn-rate alerts are `14.4` over `1h` and `6` over `6h` (`alerts.yaml`, `slo-rules.yaml`).
 - [ ] Prod serving canary: `ai-infra-plane/k8s/rollouts/canary-rollout.yaml` plus `analysis-template.yaml`. Abort criteria are error rate `< 0.02` and p95 TTFT `< 0.75`.
@@ -576,6 +606,7 @@ pytest -q
 helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-dev.yaml
 helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-staging.yaml
 helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml
+helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-gpu-vllm.yaml
 helm template ai-model-serving k8s/charts/ai-model-serving \
   -f k8s/charts/ai-model-serving/values-prod.yaml \
   | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0

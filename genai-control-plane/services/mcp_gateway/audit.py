@@ -1,4 +1,4 @@
-"""Append-only structured JSONL audit log for MCP tool calls."""
+"""Append-only structured audit log for MCP tool calls."""
 
 from __future__ import annotations
 
@@ -24,8 +24,9 @@ class AuditRecord:
 
 
 class AuditLog:
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, store: Any | None = None) -> None:
         self.path = path
+        self.store = store
         self._records: list[AuditRecord] = []
         self._lock = Lock()
         if self.path:
@@ -34,12 +35,16 @@ class AuditLog:
     def append(self, record: AuditRecord) -> AuditRecord:
         with self._lock:
             self._records.append(record)
+            if self.store is not None:
+                self.store.insert_audit(asdict(record))
             if self.path:
                 with self.path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(asdict(record)) + "\n")
         return record
 
     def list(self) -> list[dict[str, Any]]:
+        if self.store is not None:
+            return self.store.list_audit()
         return [asdict(record) for record in self._records]
 
 

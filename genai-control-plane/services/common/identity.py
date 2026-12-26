@@ -100,15 +100,73 @@ def verify_oidc_assertion(
         raise PermissionError("OIDC assertion failed verification")
 
 
+def verify_oidc_jwt(
+    token: str,
+    *,
+    jwks_url: str,
+    issuer: str,
+    audience: str,
+    jwks_client: Any | None = None,
+) -> dict[str, Any]:
+    """Verify an OIDC JWT against a JWKS endpoint."""
+    try:
+        import jwt
+        from jwt import PyJWKClient
+    except ImportError as exc:  # pragma: no cover
+        raise PermissionError("PyJWT is required for JWKS verification") from exc
+    try:
+        client = jwks_client or PyJWKClient(jwks_url)
+        signing_key = client.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256", "RS384", "RS512", "ES256"],
+            audience=audience,
+            issuer=issuer,
+        )
+    except Exception as exc:
+        raise PermissionError(f"OIDC JWT verification failed: {exc}") from exc
+    if not isinstance(claims, dict):
+        raise PermissionError("OIDC JWT claims were not an object")
+    return claims
+
+
+def claims_to_oidc_fields(claims: dict[str, Any]) -> tuple[str, list[str], str]:
+    subject = str(claims.get("sub") or claims.get("email") or "")
+    if not subject:
+        raise PermissionError("OIDC JWT is missing a subject claim")
+    raw_groups = claims.get("groups") or claims.get("roles") or []
+    if isinstance(raw_groups, str):
+        groups = [raw_groups]
+    else:
+        groups = [str(item) for item in raw_groups]
+    business_unit = str(claims.get("business_unit") or claims.get("bu") or "")
+    if not business_unit:
+        raise PermissionError("OIDC JWT is missing a business_unit claim")
+    return subject, groups, business_unit
+
+
 class IdentityStore:
-    def __init__(self, policy: PolicyBundle) -> None:
+    def __init__(self, policy: PolicyBundle, store: Any | None = None) -> None:
         self.policy = policy
+        self.store = store
 
     def authenticate_key(self, api_key: str | None) -> Principal:
         if not api_key:
             raise PermissionError("missing virtual API key")
         token = api_key.removeprefix("Bearer ").strip()
         principal = self.policy.virtual_keys.get(token)
+        if principal is None and self.store is not None:
+            issued = self.store.get_issued_key(token)
+            if issued is not None:
+                principal = Principal(
+                    key_id=issued["key_id"],
+                    subject=issued["subject"],
+                    groups=issued["groups"],
+                    business_unit=issued["business_unit"],
+                    source=issued["source"],
+                )
+                self.policy.virtual_keys[token] = principal
         if principal is None:
             raise PermissionError("unknown virtual API key")
         return principal
@@ -143,4 +201,12 @@ class IdentityStore:
             source="virtual_key",
         )
         self.policy.virtual_keys[key] = issued
+        if self.store is not None:
+            self.store.upsert_issued_key(
+                key_id=issued.key_id,
+                subject=issued.subject,
+                groups=issued.groups,
+                business_unit=issued.business_unit,
+                source=issued.source,
+            )
         return issued

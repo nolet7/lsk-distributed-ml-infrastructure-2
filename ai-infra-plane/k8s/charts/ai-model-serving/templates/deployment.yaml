@@ -19,6 +19,14 @@ spec:
         prometheus.io/port: {{ .Values.service.port | quote }}
     spec:
       serviceAccountName: {{ include "ai-model-serving.serviceAccountName" . }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: {{ .Values.securityContext.runAsNonRoot }}
         runAsUser: {{ .Values.securityContext.runAsUser }}
@@ -30,6 +38,19 @@ spec:
         - name: model-serving
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if eq .Values.runtime "vllm" }}
+          command:
+            - python
+            - -m
+            - vllm.entrypoints.openai.api_server
+          args:
+            - --model
+            - {{ .Values.modelId | quote }}
+            - --port
+            - {{ .Values.service.port | quote }}
+            - --host
+            - "0.0.0.0"
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

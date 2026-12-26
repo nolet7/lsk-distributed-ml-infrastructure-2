@@ -37,6 +37,12 @@ spec:
             - configMapRef:
                 name: {{ include "genai-control-plane.fullname" . }}
           env:
+            - name: GCP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: GCP_DATABASE_URL
+                  optional: {{ .Values.secrets.optional }}
             - name: GCP_REDIS_URL
               valueFrom:
                 secretKeyRef:

@@ -1,5 +1,3 @@
-# IdentityStore, HitlStore, rate limits, and the cost ledger are process-local.
-# Keep a single replica until those stores are externalized.
 replicaCount: 1
 environment: dev
 
@@ -19,6 +17,17 @@ config:
   otelEnabled: true
   vllmBaseUrl: http://ai-model-serving-ai-model-serving.ai-infra-dev.svc.cluster.local:8001/v1
   otlpEndpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+  strictBackends: false
+  sandboxMode: subprocess
+  oidcJwksUrl: ""
+  oidcIssuer: ""
+  oidcAudience: ""
+
+ingress:
+  enabled: false
+  className: nginx
+  host: genai.examplecorp.com
+  tlsSecret: genai-control-plane-tls
 
 secrets:
   existingSecret: genai-control-plane-secrets

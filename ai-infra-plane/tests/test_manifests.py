@@ -45,6 +45,8 @@ def test_helm_chart_security_and_network_policy() -> None:
     if helm is None:
         values = yaml.safe_load((CHART / "values-prod.yaml").read_text())
         assert values["podDisruptionBudget"]["minAvailable"] == 2
+        assert values["autoscaling"]["hpa"]["enabled"] is False
+        assert values["autoscaling"]["keda"]["enabled"] is True
         network = (CHART / "templates" / "networkpolicy.yaml").read_text()
         deployment = (CHART / "templates" / "deployment.yaml").read_text()
         assert "NetworkPolicy" in network
@@ -68,7 +70,7 @@ def test_helm_chart_security_and_network_policy() -> None:
     kinds = {doc["kind"] for doc in docs}
     assert "Deployment" in kinds
     assert "NetworkPolicy" in kinds
-    assert "HorizontalPodAutoscaler" in kinds
+    assert "HorizontalPodAutoscaler" not in kinds
     assert "PodDisruptionBudget" in kinds
     assert "ScaledObject" in kinds
     deployment = next(doc for doc in docs if doc["kind"] == "Deployment")

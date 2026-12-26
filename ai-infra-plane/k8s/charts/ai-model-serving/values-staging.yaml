@@ -3,7 +3,7 @@ environment: staging
 
 autoscaling:
   hpa:
-    enabled: true
+    enabled: false
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
