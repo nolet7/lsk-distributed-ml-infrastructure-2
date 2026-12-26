@@ -6,9 +6,11 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from services.common.cache import ResponseCache
+from services.common.config import get_settings
 from services.common.cost import CostLedger
 from services.common.identity import Principal
 from services.common.metrics import COST, LATENCY, REQUESTS, TOKENS, TTFT, observe_cache
@@ -35,6 +37,7 @@ class LlmGateway:
         limiter: SlidingWindowRateLimiter,
         policy: Any,
         cache_enabled: bool = True,
+        prompts_dir: Path | None = None,
     ) -> None:
         self.router = router
         self.cache = cache
@@ -42,6 +45,7 @@ class LlmGateway:
         self.limiter = limiter
         self.policy = policy
         self.cache_enabled = cache_enabled
+        self.prompts_dir = prompts_dir or get_settings().prompts_dir
 
     def _authorize(self, principal: Principal, model: str) -> None:
         require_model(self.policy, principal, model)
@@ -104,7 +108,11 @@ class LlmGateway:
 
         from services.llm_gateway.schemas import ChatMessage
 
-        prompt = resolve_prompt(request.prompt_id, request.prompt_version)
+        prompt = resolve_prompt(
+            request.prompt_id,
+            request.prompt_version,
+            directory=self.prompts_dir,
+        )
         template = str(prompt.get("template") or "").strip()
         messages = list(request.messages)
         if template:

@@ -1,6 +1,12 @@
 import httpx
 import pytest
-from services.model_serving.telemetry import recorded_spans, reset_spans, setup_tracing
+from services.model_serving.telemetry import (
+    MAX_RECORDED_SPANS,
+    recorded_spans,
+    reset_spans,
+    setup_tracing,
+    span,
+)
 
 
 @pytest.mark.asyncio
@@ -26,3 +32,12 @@ async def test_serving_emits_completion_and_stream_spans(client: httpx.AsyncClie
     traces = await client.get("/v1/traces")
     assert traces.status_code == 200
     assert traces.json()["spans"]
+
+
+def test_serving_span_buffer_is_bounded() -> None:
+    reset_spans()
+    setup_tracing()
+    for index in range(MAX_RECORDED_SPANS + 25):
+        with span("buffer.probe", index=index):
+            pass
+    assert len(recorded_spans()) == MAX_RECORDED_SPANS

@@ -78,6 +78,7 @@ class Platform:
             limiter=self.limiter,
             policy=self.policy,
             cache_enabled=self.settings.cache_enabled,
+            prompts_dir=self.settings.prompts_dir,
         )
         self.vector_store = build_vector_store(
             self.settings.qdrant_url,
@@ -121,6 +122,7 @@ class Platform:
             hitl=self.hitl,
             policy=self.policy,
             identity_lookup=self.identity.authenticate_key,
+            prompts_dir=self.settings.prompts_dir,
         )
 
     def _rag_search_unbound(self, query: str, k: int = 3) -> dict:

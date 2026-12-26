@@ -1,5 +1,11 @@
 from fastapi.testclient import TestClient
-from services.common.telemetry import recorded_spans, reset_spans, setup_tracing
+from services.common.telemetry import (
+    MAX_RECORDED_SPANS,
+    recorded_spans,
+    reset_spans,
+    setup_tracing,
+    span,
+)
 
 
 def test_control_plane_emits_spans(client: TestClient, admin_headers: dict[str, str]) -> None:
@@ -16,3 +22,12 @@ def test_control_plane_emits_spans(client: TestClient, admin_headers: dict[str, 
     traces = client.get("/v1/traces", headers=admin_headers)
     assert traces.status_code == 200
     assert traces.json()["spans"]
+
+
+def test_control_plane_span_buffer_is_bounded() -> None:
+    reset_spans()
+    setup_tracing()
+    for index in range(MAX_RECORDED_SPANS + 25):
+        with span("buffer.probe", index=index):
+            pass
+    assert len(recorded_spans()) == MAX_RECORDED_SPANS

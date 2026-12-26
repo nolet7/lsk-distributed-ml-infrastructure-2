@@ -29,10 +29,32 @@ def _p95(values: list[float]) -> float:
     return ordered[index]
 
 
-async def run_evals(golden_path: Path | None = None) -> dict[str, Any]:
+async def run_evals(
+    golden_path: Path | None = None,
+    *,
+    prompt_id: str | None = None,
+    prompt_version: str | None = None,
+    prompts_dir: Path | None = None,
+) -> dict[str, Any]:
     golden = yaml.safe_load((golden_path or ROOT / "evals" / "golden.yaml").read_text())
     thresholds = golden["thresholds"]
     platform = Platform()
+    if prompts_dir is not None:
+        platform.settings.prompts_dir = prompts_dir
+        platform.llm.prompts_dir = prompts_dir
+        platform.agent.prompts_dir = prompts_dir
+    if prompt_id:
+        from evals.registry import resolve_prompt
+
+        resolved = resolve_prompt(prompt_id, prompt_version, prompts_dir)
+        if not str(resolved.get("template") or "").strip():
+            return {
+                "passed": False,
+                "scores": {},
+                "gates": {"candidate_template": False},
+                "cases": [],
+                "reason": "candidate template is empty",
+            }
     results: list[dict[str, Any]] = []
     latencies: list[float] = []
 
@@ -69,7 +91,12 @@ async def run_evals(golden_path: Path | None = None) -> dict[str, Any]:
                 record["retrieved"] = [item["document_id"] for item in hits]
             elif case["type"] == "tool_call":
                 principal = platform.identity.authenticate_key(case["key"])
-                run = await platform.agent.run(case["query"], principal)
+                run = await platform.agent.run(
+                    case["query"],
+                    principal,
+                    prompt_id=prompt_id,
+                    prompt_version=prompt_version,
+                )
                 ok = run.get("tool_name") == case["expected_tool"]
                 tool_total += 1
                 tool_hits += int(ok)
@@ -96,6 +123,8 @@ async def run_evals(golden_path: Path | None = None) -> dict[str, Any]:
                 request = ChatCompletionRequest(
                     model="mock-chat",
                     messages=[ChatMessage(role="user", content=case["query"])],
+                    prompt_id=prompt_id,
+                    prompt_version=prompt_version,
                 )
                 await platform.llm.complete(principal, request)
                 record["passed"] = True
@@ -129,9 +158,14 @@ async def run_evals(golden_path: Path | None = None) -> dict[str, Any]:
     report = {
         "prompt_registry": [
             {"id": item.get("id"), "version": item.get("version"), "status": item.get("status")}
-            for item in load_prompts()
+            for item in load_prompts(prompts_dir)
         ],
-        "active_rag_prompt": active_prompt("rag.answer")["version"],
+        "active_rag_prompt": active_prompt("rag.answer", prompts_dir)["version"],
+        "evaluated_prompt": (
+            None
+            if not prompt_id
+            else {"id": prompt_id, "version": prompt_version, "directory": str(prompts_dir or "")}
+        ),
         "scores": scores,
         "thresholds": thresholds,
         "gates": gates,

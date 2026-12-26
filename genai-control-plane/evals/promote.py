@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from evals.registry import active_prompt, prompt_files, rollback_target
+from evals.registry import active_prompt, prompt_files, resolve_prompt, rollback_target
 from evals.runner import run_evals
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,21 +27,25 @@ def _set_status(
     *,
     activate: bool,
 ) -> dict[str, Any]:
+    files = prompt_files(directory)
+    target_path: Path | None = None
     target: dict[str, Any] | None = None
-    for path, payload in prompt_files(directory):
-        if payload.get("id") != prompt_id:
-            continue
-        if str(payload.get("version")) == str(version):
-            payload["status"] = "active" if activate else payload.get("status")
-            if activate:
-                payload["status"] = "active"
+    for path, payload in files:
+        if payload.get("id") == prompt_id and str(payload.get("version")) == str(version):
+            target_path = path
             target = payload
-            _write_prompt(path, payload)
-        elif activate and payload.get("status") == "active":
-            payload["status"] = "superseded"
-            _write_prompt(path, payload)
-    if target is None:
+            break
+    if target is None or target_path is None:
         raise KeyError(f"no prompt '{prompt_id}' version '{version}'")
+    if activate:
+        target["status"] = "active"
+        _write_prompt(target_path, target)
+        for path, payload in files:
+            if path == target_path or payload.get("id") != prompt_id:
+                continue
+            if payload.get("status") == "active":
+                payload["status"] = "superseded"
+                _write_prompt(path, payload)
     return target
 
 
@@ -53,10 +57,29 @@ async def promote(
     golden: Path | None = None,
     skip_eval: bool = False,
 ) -> dict[str, Any]:
-    report = {"passed": True} if skip_eval else await run_evals(golden)
+    path = directory or (ROOT / "evals" / "prompts")
+    try:
+        candidate = resolve_prompt(prompt_id, version, path)
+    except KeyError as exc:
+        return {"promoted": False, "reason": str(exc), "evals": {"passed": False}}
+    if not str(candidate.get("template") or "").strip():
+        return {
+            "promoted": False,
+            "reason": "candidate template is empty",
+            "evals": {"passed": False},
+        }
+    report = (
+        {"passed": True}
+        if skip_eval
+        else await run_evals(
+            golden,
+            prompt_id=prompt_id,
+            prompt_version=version,
+            prompts_dir=path,
+        )
+    )
     if not report.get("passed"):
         return {"promoted": False, "reason": "eval gate failed", "evals": report}
-    path = directory or (ROOT / "evals" / "prompts")
     previous = None
     try:
         previous = active_prompt(prompt_id, path)
@@ -88,13 +111,30 @@ async def rollback(
     golden: Path | None = None,
     skip_eval: bool = False,
 ) -> dict[str, Any]:
-    report = {"passed": True} if skip_eval else await run_evals(golden)
-    if not report.get("passed"):
-        return {"rolled_back": False, "reason": "eval gate failed", "evals": report}
     path = directory or (ROOT / "evals" / "prompts")
     target = rollback_target(prompt_id, path)
     if not target:
-        return {"rolled_back": False, "reason": "no rollback_to version", "evals": report}
+        return {
+            "rolled_back": False,
+            "reason": "no rollback_to version",
+            "evals": {"passed": False},
+        }
+    try:
+        resolve_prompt(prompt_id, str(target), path)
+    except KeyError as exc:
+        return {"rolled_back": False, "reason": str(exc), "evals": {"passed": False}}
+    report = (
+        {"passed": True}
+        if skip_eval
+        else await run_evals(
+            golden,
+            prompt_id=prompt_id,
+            prompt_version=str(target),
+            prompts_dir=path,
+        )
+    )
+    if not report.get("passed"):
+        return {"rolled_back": False, "reason": "eval gate failed", "evals": report}
     current = active_prompt(prompt_id, path)
     activated = _set_status(prompt_id, str(target), path, activate=True)
     for file_path, payload in prompt_files(path):

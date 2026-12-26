@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -17,7 +18,8 @@ from opentelemetry.sdk.trace.export import (
     SpanExportResult,
 )
 
-_SPANS: list[dict[str, Any]] = []
+MAX_RECORDED_SPANS = 1000
+_SPANS: deque[dict[str, Any]] = deque(maxlen=MAX_RECORDED_SPANS)
 _INMEMORY_ADDED = False
 _OTLP_ENDPOINTS: set[str] = set()
 _OTLP_EXPORT_COUNT = 0
