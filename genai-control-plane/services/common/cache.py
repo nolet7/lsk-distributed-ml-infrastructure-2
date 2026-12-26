@@ -1,4 +1,4 @@
-"""Exact and semantic response cache with in-memory and Redis-ready backends."""
+"""Exact and semantic response cache with in-memory and Redis backends."""
 
 from __future__ import annotations
 
@@ -8,7 +8,11 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+import numpy as np
+
 from services.common.embeddings import cosine, hashing_embed
+
+SEMANTIC_INDEX_KEY = "gcp:cache:semantic:index"
 
 
 class CacheBackend(Protocol):
@@ -50,11 +54,16 @@ class MemoryCacheBackend:
 class RedisCacheBackend:
     """Redis backend used when GCP_REDIS_URL is set and Redis is reachable."""
 
-    def __init__(self, url: str) -> None:
-        import redis
+    def __init__(self, url: str | None = None, client: Any | None = None) -> None:
+        if client is not None:
+            self._client = client
+        else:
+            import redis
 
-        self._client = redis.Redis.from_url(url, decode_responses=True)
-        self._client.ping()
+            if not url:
+                raise ValueError("Redis URL is required")
+            self._client = redis.Redis.from_url(url, decode_responses=True)
+            self._client.ping()
 
     def get(self, key: str) -> str | None:
         value = self._client.get(key)
@@ -85,6 +94,35 @@ class ResponseCache:
         self.ttl_s = ttl_s
         self.semantic_threshold = semantic_threshold
         self._semantic_index: list[tuple[str, Any, str]] = []
+        self._hydrate_semantic_index()
+
+    def _hydrate_semantic_index(self) -> None:
+        raw = self.backend.get(SEMANTIC_INDEX_KEY)
+        if not raw:
+            return
+        loaded: list[tuple[str, Any, str]] = []
+        for item in json.loads(raw):
+            loaded.append(
+                (
+                    str(item["scope"]),
+                    np.asarray(item["vector"], dtype=np.float32),
+                    str(item["payload_key"]),
+                )
+            )
+        self._semantic_index = loaded
+
+    def _persist_semantic_index(self) -> None:
+        encoded = json.dumps(
+            [
+                {
+                    "scope": scope,
+                    "vector": [float(value) for value in np.asarray(vec).tolist()],
+                    "payload_key": payload_key,
+                }
+                for scope, vec, payload_key in self._semantic_index
+            ]
+        )
+        self.backend.set(SEMANTIC_INDEX_KEY, encoded, self.ttl_s)
 
     @staticmethod
     def exact_key(
@@ -121,6 +159,8 @@ class ResponseCache:
         query_vec = hashing_embed(prompt)
         best: tuple[float, dict[str, Any] | None] = (0.0, None)
         semantic_scope = _semantic_scope(principal, model, constraints)
+        if not self._semantic_index:
+            self._hydrate_semantic_index()
         for stored_principal, vec, payload_key in self._semantic_index:
             if stored_principal != semantic_scope:
                 continue
@@ -151,9 +191,12 @@ class ResponseCache:
                 key,
             )
         )
+        self._persist_semantic_index()
 
 
-def build_cache_backend(redis_url: str | None) -> CacheBackend:
+def build_cache_backend(redis_url: str | None, client: Any | None = None) -> CacheBackend:
+    if client is not None:
+        return RedisCacheBackend(client=client)
     if redis_url:
         try:
             return RedisCacheBackend(redis_url)

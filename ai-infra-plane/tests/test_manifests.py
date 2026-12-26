@@ -105,6 +105,10 @@ def test_terraform_modules_and_envs_exist() -> None:
         "envs/dev/main.tf",
         "envs/staging/main.tf",
         "envs/prod/main.tf",
+        "gcp/main.tf",
+        "gcp/variables.tf",
+        "gcp/outputs.tf",
+        "gcp/versions.tf",
     ):
         assert (TERRAFORM / relative).is_file()
     readme = (TERRAFORM / "README.md").read_text()

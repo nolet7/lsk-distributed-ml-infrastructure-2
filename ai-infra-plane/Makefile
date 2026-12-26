@@ -29,6 +29,8 @@ terraform-validate:
 	  terraform -chdir=infra/terraform/envs/$$env init -backend=false -input=false; \
 	  terraform -chdir=infra/terraform/envs/$$env validate; \
 	done
+	terraform -chdir=infra/terraform/gcp init -backend=false -input=false
+	terraform -chdir=infra/terraform/gcp validate
 
 validate: lint test helm-lint terraform-fmt terraform-validate
 

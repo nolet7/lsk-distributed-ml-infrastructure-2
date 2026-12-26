@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     cache_ttl_s: int = 300
     semantic_cache_threshold: float = 0.92
     redis_url: str | None = None
+    qdrant_url: str | None = None
+    pgvector_dsn: str | None = None
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
     openai_base_url: str = "https://api.openai.com/v1"
     anthropic_api_key: str | None = Field(default=None, alias="ANTHROPIC_API_KEY")

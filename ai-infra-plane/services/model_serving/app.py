@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
 from services.model_serving.config import Settings, get_settings
 from services.model_serving.engines.base import EngineError
@@ -22,6 +23,7 @@ from services.model_serving.schemas import (
     ModelCard,
     Usage,
 )
+from services.model_serving.telemetry import recorded_spans, setup_tracing, span
 
 
 def _messages_as_dicts(request: ChatCompletionRequest) -> list[dict[str, Any]]:
@@ -30,10 +32,12 @@ def _messages_as_dicts(request: ChatCompletionRequest) -> list[dict[str, Any]]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    setup_tracing(settings.app_name)
     engine = build_engine(settings)
     metrics = ServingMetrics()
     gate = RequestGate(settings.max_concurrent, settings.max_queue, settings.queue_timeout_s)
     app = FastAPI(title=settings.app_name, version="1.0.0")
+    FastAPIInstrumentor.instrument_app(app)
     app.state.settings = settings
     app.state.engine = engine
     app.state.metrics = metrics
@@ -82,6 +86,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         metrics.queue_depth.labels(replica_id=settings.replica_id).set(gate.waiting)
         return Response(content=metrics.render(), media_type="text/plain; version=0.0.4")
 
+    @app.get("/v1/traces")
+    async def traces() -> dict[str, Any]:
+        return {"spans": recorded_spans()[-100:]}
+
     @app.get("/v1/models")
     async def list_models(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         _authorize(authorization)
@@ -97,6 +105,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         first_token_at: float | None = None
         completion_tokens = 0
         engine_name = getattr(engine, "name", settings.engine)
+        stream_span = span(
+            "serving.stream",
+            replica_id=settings.replica_id,
+            engine=engine_name,
+            model=request.model or settings.model_id,
+        )
+        stream_span.__enter__()
         try:
             async for token in engine.stream(
                 model=request.model or settings.model_id,
@@ -153,6 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         finally:
             metrics.active_requests.labels(replica_id=settings.replica_id).dec()
+            stream_span.__exit__(None, None, None)
 
     @app.post("/v1/chat/completions")
     async def chat_completions(
@@ -195,12 +211,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started = time.perf_counter()
         try:
             try:
-                result = await engine.generate(
+                with span(
+                    "serving.complete",
+                    replica_id=settings.replica_id,
+                    engine=engine_name,
                     model=payload.model or settings.model_id,
-                    messages=_messages_as_dicts(payload),
-                    temperature=payload.temperature,
-                    max_tokens=payload.max_tokens,
-                )
+                ):
+                    result = await engine.generate(
+                        model=payload.model or settings.model_id,
+                        messages=_messages_as_dicts(payload),
+                        temperature=payload.temperature,
+                        max_tokens=payload.max_tokens,
+                    )
             except EngineError as exc:
                 metrics.errors_total.labels(
                     reason="engine_error", replica_id=settings.replica_id

@@ -24,6 +24,8 @@ class ChatCompletionRequest(BaseModel):
     tools: list[dict[str, Any]] | None = None
     response_format: dict[str, Any] | None = None
     user: str | None = None
+    prompt_id: str | None = None
+    prompt_version: str | None = None
 
 
 class Usage(BaseModel):

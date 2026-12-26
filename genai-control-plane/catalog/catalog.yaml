@@ -1,0 +1,65 @@
+version: "1.0.0"
+agents:
+  - id: finance-invoice-agent
+    name: Finance invoice lookup agent
+    owner: finance-platform
+    status: vetted
+    allowed_groups: [finance, platform-admin]
+    tools: [erp.lookup_invoice, rag.search]
+    models: [mock-chat, gpt-4o-mini]
+    hitl_required: false
+    description: Looks up invoices and finance RAG documents under ACL filters.
+  - id: engineering-incident-agent
+    name: Engineering incident agent
+    owner: sre
+    status: vetted
+    allowed_groups: [engineering, platform-admin]
+    tools: [servicenow.get_incident, rag.search]
+    models: [mock-chat, mock-large, vllm-local]
+    hitl_required: false
+    description: Retrieves ServiceNow incidents for engineering responders.
+  - id: engineering-calendar-agent
+    name: Engineering calendar writer
+    owner: sre
+    status: vetted
+    allowed_groups: [engineering, platform-admin]
+    tools: [calendar.create_event]
+    models: [mock-chat, vllm-local]
+    hitl_required: true
+    description: High-impact calendar writes that require a separate reviewer.
+plugins:
+  - id: erp.lookup_invoice
+    name: ERP invoice lookup
+    owner: finance-platform
+    status: vetted
+    high_impact: false
+    allowed_groups: [finance, platform-admin]
+    description: Read-only ERP invoice connector.
+  - id: servicenow.get_incident
+    name: ServiceNow incident lookup
+    owner: sre
+    status: vetted
+    high_impact: false
+    allowed_groups: [engineering, platform-admin]
+    description: Read-only incident connector.
+  - id: databricks.query_table
+    name: Databricks table preview
+    owner: data-platform
+    status: vetted
+    high_impact: false
+    allowed_groups: [finance, engineering, platform-admin]
+    description: Read-only table preview.
+  - id: rag.search
+    name: Permission-aware RAG search
+    owner: platform
+    status: vetted
+    high_impact: false
+    allowed_groups: [finance, hr, engineering, platform-admin]
+    description: Hybrid retrieval with collection entitlements and document ACLs.
+  - id: calendar.create_event
+    name: Calendar event create
+    owner: sre
+    status: vetted
+    high_impact: true
+    allowed_groups: [engineering, platform-admin]
+    description: High-impact write gated by HITL and separation of duties.

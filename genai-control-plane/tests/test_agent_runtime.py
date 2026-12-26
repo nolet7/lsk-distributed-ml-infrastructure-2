@@ -14,7 +14,11 @@ def test_agent_invoice_tool_path(client: TestClient, finance_headers: dict[str, 
     assert "Northwind" in body["answer"] or "INV-1001" in str(body.get("tool_result"))
 
 
-def test_agent_hitl_for_high_impact(client: TestClient, eng_headers: dict[str, str]) -> None:
+def test_agent_hitl_for_high_impact(
+    client: TestClient,
+    eng_headers: dict[str, str],
+    admin_headers: dict[str, str],
+) -> None:
     response = client.post(
         "/v1/agents/run",
         json={"query": "Please create event for Friday review"},
@@ -24,14 +28,41 @@ def test_agent_hitl_for_high_impact(client: TestClient, eng_headers: dict[str, s
     body = response.json()
     assert body["status"] == "awaiting_approval"
     approval_id = body["approval_id"]
-    decided = client.post(
+    self_approve = client.post(
         f"/v1/agents/approvals/{approval_id}",
         json={"approve": True, "decided_by": "casey-manager"},
         headers=eng_headers,
     )
+    assert self_approve.status_code == 403
+    decided = client.post(
+        f"/v1/agents/approvals/{approval_id}",
+        json={"approve": True, "decided_by": "ignored-free-text"},
+        headers=admin_headers,
+    )
     assert decided.status_code == 200
     assert decided.json()["status"] == "completed"
+    assert decided.json()["decided_by"] == "dana@examplecorp.com"
     assert decided.json()["tool_result"]["created"] is True
+
+
+def test_platform_admin_cannot_self_approve(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    response = client.post(
+        "/v1/agents/run",
+        json={"query": "Please create event for Friday review"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200
+    approval_id = response.json()["approval_id"]
+    self_approve = client.post(
+        f"/v1/agents/approvals/{approval_id}",
+        json={"approve": True},
+        headers=admin_headers,
+    )
+    assert self_approve.status_code == 403
+    assert "self-approval" in self_approve.json()["detail"]
 
 
 def test_agent_enforces_model_entitlement(client: TestClient, hr_headers: dict[str, str]) -> None:

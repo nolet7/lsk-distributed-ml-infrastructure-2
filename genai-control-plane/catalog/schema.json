@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GenAI agent and plugin catalog",
+  "type": "object",
+  "required": ["version", "agents", "plugins"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"type": "string"},
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "owner", "status", "allowed_groups", "tools", "models"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "name": {"type": "string"},
+          "owner": {"type": "string"},
+          "status": {"enum": ["vetted", "deprecated"]},
+          "allowed_groups": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "tools": {"type": "array", "items": {"type": "string"}},
+          "models": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "hitl_required": {"type": "boolean"},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "owner", "status", "high_impact", "allowed_groups"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "name": {"type": "string"},
+          "owner": {"type": "string"},
+          "status": {"enum": ["vetted", "deprecated"]},
+          "high_impact": {"type": "boolean"},
+          "allowed_groups": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "description": {"type": "string"}
+        }
+      }
+    }
+  }
+}

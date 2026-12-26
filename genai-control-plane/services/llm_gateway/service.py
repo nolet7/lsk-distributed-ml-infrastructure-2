@@ -6,9 +6,11 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from services.common.cache import ResponseCache
+from services.common.config import get_settings
 from services.common.cost import CostLedger
 from services.common.identity import Principal
 from services.common.metrics import COST, LATENCY, REQUESTS, TOKENS, TTFT, observe_cache
@@ -35,6 +37,7 @@ class LlmGateway:
         limiter: SlidingWindowRateLimiter,
         policy: Any,
         cache_enabled: bool = True,
+        prompts_dir: Path | None = None,
     ) -> None:
         self.router = router
         self.cache = cache
@@ -42,6 +45,7 @@ class LlmGateway:
         self.limiter = limiter
         self.policy = policy
         self.cache_enabled = cache_enabled
+        self.prompts_dir = prompts_dir or get_settings().prompts_dir
 
     def _authorize(self, principal: Principal, model: str) -> None:
         require_model(self.policy, principal, model)
@@ -97,6 +101,24 @@ class LlmGateway:
         COST.labels(business_unit=principal.business_unit).inc(entry.cost_usd)
         return usage
 
+    def _apply_prompt(self, request: ChatCompletionRequest) -> ChatCompletionRequest:
+        if not request.prompt_id:
+            return request
+        from evals.registry import resolve_prompt
+
+        from services.llm_gateway.schemas import ChatMessage
+
+        prompt = resolve_prompt(
+            request.prompt_id,
+            request.prompt_version,
+            directory=self.prompts_dir,
+        )
+        template = str(prompt.get("template") or "").strip()
+        messages = list(request.messages)
+        if template:
+            messages = [ChatMessage(role="system", content=template), *messages]
+        return request.model_copy(update={"messages": messages})
+
     def _guard_messages(self, request: ChatCompletionRequest) -> list[dict[str, Any]]:
         guarded = []
         for message in request.messages:
@@ -115,6 +137,7 @@ class LlmGateway:
         started = time.perf_counter()
         request_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         with span("llm.complete", model=request.model, subject=principal.subject):
+            request = self._apply_prompt(request)
             self._authorize(principal, request.model)
             messages = self._guard_messages(request)
             cache_meta: dict[str, Any] = {"hit": False}
@@ -198,6 +221,7 @@ class LlmGateway:
     ) -> AsyncIterator[str]:
         started = time.perf_counter()
         request_id = f"chatcmpl-stream-{uuid.uuid4().hex[:12]}"
+        request = self._apply_prompt(request)
         self._authorize(principal, request.model)
         messages = self._guard_messages(request)
         schema = self._output_schema(request)

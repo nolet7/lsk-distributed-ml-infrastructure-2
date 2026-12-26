@@ -8,7 +8,8 @@ install:
 	$(PYTHON) -m pip install -e ".[dev,langgraph]"
 
 lint:
-	$(PYTHON) -m ruff check services evals tests
+	$(PYTHON) -m ruff check services evals tests sdk catalog
+	$(PYTHON) -m catalog.validate
 
 test:
 	$(PYTHON) -m pytest -q

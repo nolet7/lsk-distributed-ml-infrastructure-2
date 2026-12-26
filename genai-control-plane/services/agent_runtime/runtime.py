@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -22,6 +23,7 @@ from services.mcp_gateway.service import McpGateway
 
 class AgentState(TypedDict, total=False):
     query: str
+    prompt_instructions: str
     principal_key: str
     model: str
     retrieved: list[dict[str, Any]]
@@ -46,6 +48,7 @@ class AgentRuntime:
         hitl: HitlStore,
         policy: Any,
         identity_lookup: Any,
+        prompts_dir: Path | None = None,
     ) -> None:
         self.llm = llm
         self.rag = rag
@@ -54,6 +57,7 @@ class AgentRuntime:
         self.hitl = hitl
         self.policy = policy
         self.identity_lookup = identity_lookup
+        self.prompts_dir = prompts_dir
         self.graph = self._build_graph()
 
     def _principal(self, state: AgentState) -> Principal:
@@ -140,7 +144,12 @@ class AgentRuntime:
         tool_name = state.get("tool_name") or ""
         spec = self.mcp.registry.get(tool_name)
         if spec.high_impact:
-            approval = self.hitl.request(principal.subject, tool_name, state.get("tool_args") or {})
+            approval = self.hitl.request(
+                principal.subject,
+                tool_name,
+                state.get("tool_args") or {},
+                key_id=principal.key_id,
+            )
             return {
                 **state,
                 "status": "awaiting_approval",
@@ -174,11 +183,15 @@ class AgentRuntime:
             f"{state['query']}\nRAG context: {context}\nTool result: {tool_blob}"
         )
         principal = self._principal(state)
+        messages = [ChatMessage(role="user", content=prompt)]
+        instructions = (state.get("prompt_instructions") or "").strip()
+        if instructions:
+            messages = [ChatMessage(role="system", content=instructions), *messages]
         completion = await self.llm.complete(
             principal,
             ChatCompletionRequest(
                 model=state.get("model") or "mock-chat",
-                messages=[ChatMessage(role="user", content=prompt)],
+                messages=messages,
             ),
         )
         answer = completion.choices[0]["message"].get("content") or ""
@@ -194,34 +207,67 @@ class AgentRuntime:
         query: str,
         principal: Principal,
         model: str = "mock-chat",
+        prompt_id: str | None = None,
+        prompt_version: str | None = None,
     ) -> dict[str, Any]:
         with span("agent.run", subject=principal.subject, model=model):
             require_model(self.policy, principal, model)
+            prompt_instructions = ""
+            resolved_version = prompt_version
+            if prompt_id:
+                from evals.registry import resolve_prompt
+
+                prompt = resolve_prompt(prompt_id, prompt_version, self.prompts_dir)
+                prompt_instructions = str(prompt.get("template") or "").strip()
+                resolved_version = str(prompt.get("version") or prompt_version or "")
             state: AgentState = {
                 "query": query,
+                "prompt_instructions": prompt_instructions,
                 "principal_key": principal.key_id,
                 "model": model,
                 "steps": [],
                 "status": "running",
             }
             final = await self.graph.ainvoke(state)
-            return dict(final)
+            payload = dict(final)
+            if prompt_id:
+                payload["prompt_id"] = prompt_id
+                payload["prompt_version"] = resolved_version
+            return payload
+
+    def authorize_reviewer(self, item_subject: str, item_key_id: str, reviewer: Principal) -> None:
+        groups = set(reviewer.groups)
+        if "platform-admin" not in groups and "reviewer" not in groups:
+            raise PermissionError("HITL review requires a reviewer or platform-admin role")
+        if reviewer.subject == item_subject or (item_key_id and reviewer.key_id == item_key_id):
+            raise PermissionError("self-approval is not allowed")
 
     async def resume_after_approval(
         self,
         approval_id: str,
-        decided_by: str,
         approve: bool,
-        principal: Principal,
+        reviewer: Principal,
     ) -> dict[str, Any]:
-        item = self.hitl.decide(approval_id, approve, decided_by)
+        item = self.hitl.get(approval_id)
+        self.authorize_reviewer(item.subject, item.key_id, reviewer)
+        item = self.hitl.decide(
+            approval_id,
+            approve,
+            decided_by=reviewer.subject,
+            decided_by_key=reviewer.key_id,
+        )
         if not approve:
-            return {"status": "rejected", "approval_id": approval_id}
+            return {
+                "status": "rejected",
+                "approval_id": approval_id,
+                "decided_by": item.decided_by,
+            }
+        requester = self.identity_lookup(item.key_id or item.subject)
         request_id = str(uuid.uuid4())
 
         def _invoke(**kwargs: Any) -> dict[str, Any]:
             return self.mcp.call(
-                principal,
+                requester,
                 item.tool,
                 kwargs,
                 request_id,
@@ -232,6 +278,11 @@ class AgentRuntime:
             item.tool,
             _invoke,
             item.arguments,
-            entitled=allowed_tools(self.policy, principal),
+            entitled=allowed_tools(self.policy, requester),
         )
-        return {"status": "completed", "approval_id": approval_id, "tool_result": result}
+        return {
+            "status": "completed",
+            "approval_id": approval_id,
+            "tool_result": result,
+            "decided_by": item.decided_by,
+        }
