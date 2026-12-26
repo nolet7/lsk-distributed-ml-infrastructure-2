@@ -1,0 +1,67 @@
+# Optional GPU profile. CI stays on CPU values.yaml / values-dev.yaml.
+# Requires a GPU node pool such as the optional EKS GPU group in Terraform.
+replicaCount: 1
+environment: gpu
+runtime: vllm
+engine: vllm
+modelId: facebook/opt-125m
+requireAuth: false
+
+image:
+  repository: vllm/vllm-openai
+  tag: "v0.6.6"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8001
+
+resources:
+  requests:
+    cpu: "2"
+    memory: 8Gi
+  limits:
+    cpu: "4"
+    memory: 16Gi
+    nvidia.com/gpu: 1
+
+gpu:
+  enabled: true
+  count: 1
+
+nodeSelector:
+  workload.ai/pool: gpu
+
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+
+autoscaling:
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 2
+    targetCPUUtilizationPercentage: 70
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 2
+    prometheusAddress: http://prometheus.monitoring.svc:9090
+    query: serving_active_requests
+    threshold: "4"
+
+probes:
+  livenessPath: /health
+  readinessPath: /health
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  readOnlyRootFilesystem: false
+  allowPrivilegeEscalation: false
+  capabilitiesDrop:
+    - ALL

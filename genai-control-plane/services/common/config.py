@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     redis_url: str | None = None
     qdrant_url: str | None = None
     pgvector_dsn: str | None = None
+    database_url: str | None = None
+    strict_backends: bool = False
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
     openai_base_url: str = "https://api.openai.com/v1"
     anthropic_api_key: str | None = Field(default=None, alias="ANTHROPIC_API_KEY")
@@ -42,7 +44,11 @@ class Settings(BaseSettings):
     sandbox_timeout_s: float = 5.0
     sandbox_max_memory_mb: int = 256
     sandbox_allow_egress: bool = False
+    sandbox_mode: str = "subprocess"
     oidc_hmac_secret: str = "local-dev-oidc-secret"
+    oidc_jwks_url: str | None = None
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
 
     def fallback_list(self) -> list[str]:
         return [item.strip() for item in self.fallback_providers.split(",") if item.strip()]

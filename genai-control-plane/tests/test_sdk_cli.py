@@ -9,7 +9,7 @@ import uvicorn
 from sdk.cli import main
 from sdk.client import GenAIPlatformClient, PlatformAPIError
 from services.app import app
-from services.platform import reset_platform
+from services.platform import get_platform, reset_platform
 
 
 def _free_port() -> int:
@@ -23,6 +23,7 @@ def _free_port() -> int:
 @pytest.fixture()
 def live_base_url() -> str:
     reset_platform()
+    app.state.platform = get_platform()
     port = _free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)

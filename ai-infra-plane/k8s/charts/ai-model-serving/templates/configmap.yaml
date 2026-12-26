@@ -9,3 +9,6 @@ data:
   AIP_MODEL_ID: {{ .Values.modelId | quote }}
   AIP_REQUIRE_AUTH: {{ .Values.requireAuth | quote }}
   AIP_PORT: {{ .Values.service.port | quote }}
+  {{- if .Values.otlpEndpoint }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.otlpEndpoint | quote }}
+  {{- end }}

@@ -11,8 +11,17 @@ service:
   port: 8001
 
 engine: cpu
+runtime: python
 modelId: local-cpu-llama
 requireAuth: false
+otlpEndpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+
+gpu:
+  enabled: false
+  count: 1
+
+nodeSelector: {}
+tolerations: []
 
 resources:
   requests:

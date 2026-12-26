@@ -1,4 +1,4 @@
-{{- if .Values.autoscaling.hpa.enabled }}
+{{- if and .Values.autoscaling.hpa.enabled (not .Values.autoscaling.keda.enabled) }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

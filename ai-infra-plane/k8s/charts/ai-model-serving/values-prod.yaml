@@ -11,7 +11,7 @@ resources:
 
 autoscaling:
   hpa:
-    enabled: true
+    enabled: false
     minReplicas: 3
     maxReplicas: 12
     targetCPUUtilizationPercentage: 65

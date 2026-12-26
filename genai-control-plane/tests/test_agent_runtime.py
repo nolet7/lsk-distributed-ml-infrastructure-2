@@ -91,6 +91,8 @@ def test_direct_high_impact_mcp_requires_approval(
 
 def test_metrics_and_health(client: TestClient, admin_headers: dict[str, str]) -> None:
     assert client.get("/health").json()["status"] == "ok"
+    assert client.get("/healthz").json()["status"] == "ok"
+    assert client.get("/readyz").json()["status"] == "ok"
     client.post(
         "/v1/chat/completions",
         json={"model": "mock-chat", "messages": [{"role": "user", "content": "metrics"}]},

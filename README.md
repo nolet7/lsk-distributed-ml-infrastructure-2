@@ -53,11 +53,13 @@ The Architecture 1 adapter posts to `{GCP_VLLM_BASE_URL}/chat/completions`. Loca
 ```text
 .
 ├── README.md
+├── DEPLOYMENT.md                 # AWS EKS and GCP GKE operator guide
 ├── genai-control-plane/          # Architecture 1
 │   ├── sdk/                      # Typed Python client and genai-platform CLI
 │   ├── catalog/                  # Git-based agent and MCP plugin catalog
 │   ├── services/                 # FastAPI gateways, agents, RAG, guardrails
 │   ├── evals/                    # Prompt registry, eval harness, promote/rollback
+│   ├── k8s/                      # Helm chart for EKS/GKE
 │   ├── tests/
 │   └── observability/
 └── ai-infra-plane/               # Architecture 2
@@ -68,6 +70,17 @@ The Architecture 1 adapter posts to `{GCP_VLLM_BASE_URL}/chat/completions`. Loca
     ├── observability/
     └── sre/
 ```
+
+## Cloud Deployment
+
+Operator steps for Amazon EKS and Google GKE live in [`DEPLOYMENT.md`](DEPLOYMENT.md). CI still never runs `terraform apply` and never creates paid cloud resources.
+
+| Path | Cluster | Images | Infrastructure | Workloads |
+| --- | --- | --- | --- | --- |
+| AWS | EKS | Amazon ECR | `ai-infra-plane/infra/terraform/envs/{dev,staging,prod}` | Helm charts for `ai-model-serving` and `genai-control-plane`; optional ArgoCD canary |
+| GCP | GKE | Artifact Registry | `ai-infra-plane/infra/terraform/gcp` | Same Helm charts, with Workload Identity on the serving service account |
+
+In cluster, Architecture 1 reaches Architecture 2 at `GCP_VLLM_BASE_URL=http://ai-model-serving-ai-model-serving.ai-infra-dev.svc.cluster.local:8001/v1` when the serving release is `ai-model-serving` in namespace `ai-infra-dev`. Read the cost warning, remote-state notes, verification curls, and teardown commands in [`DEPLOYMENT.md`](DEPLOYMENT.md) before any apply.
 
 ## Quickstart — Architecture 1
 
@@ -145,3 +158,4 @@ A successful response reports `"provider":"vllm"`. If Architecture 2 is stopped,
 - Local development and CI are CPU-only.
 - Paid API keys are optional; the mock provider is the default.
 - Terraform is formatted and validated only. This repository never runs `terraform apply` and never creates paid cloud resources.
+- Cloud apply, image push, and cluster teardown steps are documented in [`DEPLOYMENT.md`](DEPLOYMENT.md) for operators. Those steps are outside CI.

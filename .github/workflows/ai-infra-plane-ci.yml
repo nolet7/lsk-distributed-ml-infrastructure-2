@@ -28,6 +28,11 @@ jobs:
         uses: azure/setup-helm@v4
         with:
           version: "v3.16.2"
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /tmp
+          sudo mv /tmp/kubeconform /usr/local/bin/kubeconform
       - name: Install CPU-only dependencies
         run: |
           python -m pip install --upgrade pip
@@ -41,9 +46,16 @@ jobs:
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-dev.yaml
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-staging.yaml
           helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml
+          helm lint k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-gpu-vllm.yaml
           helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/values-prod.yaml > /tmp/rendered.yaml
       - name: YAML parse rendered Helm output
         run: python -c "import yaml, pathlib; list(yaml.safe_load_all(pathlib.Path('/tmp/rendered.yaml').read_text()))"
+      - name: kubeconform rendered Helm manifests
+        run: |
+          for values in values.yaml values-dev.yaml values-staging.yaml values-prod.yaml values-gpu-vllm.yaml; do
+            helm template ai-model-serving k8s/charts/ai-model-serving -f k8s/charts/ai-model-serving/$values \
+              | kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0
+          done
       - name: Terraform fmt
         run: terraform fmt -check -recursive infra/terraform
       - name: Terraform validate

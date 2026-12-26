@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
+from typing import Any
 
 
 class BudgetExceeded(PermissionError):
@@ -22,6 +23,7 @@ class LedgerEntry:
     completion_tokens: int
     cost_usd: float
     request_id: str
+    key_id: str = ""
 
 
 @dataclass
@@ -35,6 +37,7 @@ class UsageTotals:
 @dataclass
 class CostLedger:
     pricing: dict[str, dict[str, float]]
+    store: Any | None = None
     entries: list[LedgerEntry] = field(default_factory=list)
     by_bu: dict[str, UsageTotals] = field(default_factory=lambda: defaultdict(UsageTotals))
     by_key: dict[str, UsageTotals] = field(default_factory=lambda: defaultdict(UsageTotals))
@@ -46,6 +49,17 @@ class CostLedger:
             completion_tokens / 1000.0
         ) * prices["completion"]
 
+    def _key_totals(self, key_id: str) -> UsageTotals:
+        if self.store is not None:
+            totals = self.store.ledger_totals_for_key(key_id)
+            return UsageTotals(
+                prompt_tokens=int(totals["prompt_tokens"]),
+                completion_tokens=int(totals["completion_tokens"]),
+                cost_usd=float(totals["cost_usd"]),
+                requests=int(totals["requests"]),
+            )
+        return self.by_key[key_id]
+
     def assert_within_budget(
         self,
         key_id: str,
@@ -54,7 +68,7 @@ class CostLedger:
         extra_tokens: int,
         extra_cost: float,
     ) -> None:
-        totals = self.by_key[key_id]
+        totals = self._key_totals(key_id)
         used_tokens = totals.prompt_tokens + totals.completion_tokens
         if used_tokens + extra_tokens > token_budget:
             raise BudgetExceeded("monthly token budget exceeded")
@@ -82,6 +96,7 @@ class CostLedger:
             completion_tokens=completion_tokens,
             cost_usd=cost,
             request_id=request_id,
+            key_id=key_id,
         )
         with self._lock:
             self.entries.append(entry)
@@ -90,9 +105,25 @@ class CostLedger:
                 bucket.completion_tokens += completion_tokens
                 bucket.cost_usd += cost
                 bucket.requests += 1
+            if self.store is not None:
+                self.store.insert_ledger_entry(
+                    {
+                        "timestamp": entry.timestamp,
+                        "business_unit": entry.business_unit,
+                        "subject": entry.subject,
+                        "model": entry.model,
+                        "prompt_tokens": entry.prompt_tokens,
+                        "completion_tokens": entry.completion_tokens,
+                        "cost_usd": entry.cost_usd,
+                        "request_id": entry.request_id,
+                        "key_id": entry.key_id,
+                    }
+                )
         return entry
 
     def snapshot(self) -> dict[str, dict[str, float | int]]:
+        if self.store is not None:
+            return self.store.ledger_snapshot()
         return {
             bu: {
                 "prompt_tokens": totals.prompt_tokens,

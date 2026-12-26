@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from services.agent_runtime.hitl import HitlStore
 from services.agent_runtime.rag import PermissionAwareRAG
 from services.agent_runtime.runtime import AgentRuntime
 from services.agent_runtime.sandbox import ToolSandbox
 from services.agent_runtime.vectorstore import build_vector_store
 from services.common.cache import ResponseCache, build_cache_backend
-from services.common.config import Settings, get_settings
+from services.common.config import ROOT, Settings, get_settings
 from services.common.cost import CostLedger
 from services.common.identity import IdentityStore, load_policy
 from services.common.rate_limit import SlidingWindowRateLimiter
+from services.common.state_store import StateStore, default_database_url
 from services.common.telemetry import setup_tracing
 from services.llm_gateway.providers.anthropic import AnthropicProvider
 from services.llm_gateway.providers.bedrock import BedrockProvider
@@ -25,13 +28,26 @@ from services.mcp_gateway.service import McpGateway
 
 
 class Platform:
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        redis_client: Any | None = None,
+        k8s_client: Any | None = None,
+        bedrock_client: Any | None = None,
+    ) -> None:
         self.settings = settings or get_settings()
         setup_tracing(self.settings.app_name)
+        database_url = self.settings.database_url or default_database_url(ROOT)
+        self.state_store = StateStore(database_url)
         self.policy = load_policy(self.settings.policy_path)
-        self.identity = IdentityStore(self.policy)
-        self.limiter = SlidingWindowRateLimiter()
-        self.ledger = CostLedger(self.policy.model_pricing)
+        self.identity = IdentityStore(self.policy, store=self.state_store)
+        self.limiter = SlidingWindowRateLimiter(
+            redis_url=self.settings.redis_url,
+            redis_client=redis_client,
+            strict=self.settings.strict_backends,
+        )
+        self.ledger = CostLedger(self.policy.model_pricing, store=self.state_store)
         backend = build_cache_backend(self.settings.redis_url)
         self.cache = ResponseCache(
             backend,
@@ -56,6 +72,7 @@ class Platform:
             "bedrock": BedrockProvider(
                 enabled=self.settings.bedrock_enabled,
                 region=self.settings.bedrock_region,
+                client=bedrock_client,
             ),
             "vllm": OpenAICompatProvider(
                 name="vllm",
@@ -83,6 +100,7 @@ class Platform:
         self.vector_store = build_vector_store(
             self.settings.qdrant_url,
             self.settings.pgvector_dsn,
+            strict=self.settings.strict_backends,
         )
         self.rag = PermissionAwareRAG(store=self.vector_store)
         if self.settings.rag_seed_path.exists():
@@ -104,8 +122,8 @@ class Platform:
                 handler=self._rag_search_unbound,
             )
         )
-        self.audit = AuditLog(self.settings.audit_log_path)
-        self.hitl = HitlStore()
+        self.audit = AuditLog(self.settings.audit_log_path, store=self.state_store)
+        self.hitl = HitlStore(store=self.state_store)
         self.mcp = McpGateway(self.registry, self.audit, self.limiter, self.policy, self.hitl)
         allowlist = set(self.registry._tools)
         self.sandbox = ToolSandbox(
@@ -113,6 +131,8 @@ class Platform:
             max_memory_mb=self.settings.sandbox_max_memory_mb,
             allow_egress=self.settings.sandbox_allow_egress,
             allowlist=allowlist,
+            mode=self.settings.sandbox_mode,
+            k8s_client=k8s_client,
         )
         self.agent = AgentRuntime(
             llm=self.llm,
@@ -125,9 +145,39 @@ class Platform:
             prompts_dir=self.settings.prompts_dir,
         )
 
+    def readiness(self) -> tuple[bool, dict[str, Any]]:
+        checks: dict[str, Any] = {"database": "ok", "redis": "skipped", "vector": "ok"}
+        ready = True
+        try:
+            self.state_store.ping()
+        except Exception as exc:
+            checks["database"] = str(exc)
+            ready = False
+        if self.settings.redis_url or self.limiter._redis is not None:
+            try:
+                self.limiter.ping()
+                checks["redis"] = "ok"
+            except Exception as exc:
+                checks["redis"] = str(exc)
+                if self.settings.strict_backends:
+                    ready = False
+        try:
+            self.vector_store.ping()
+        except Exception as exc:
+            checks["vector"] = str(exc)
+            if (
+                self.settings.strict_backends
+                or self.settings.qdrant_url
+                or self.settings.pgvector_dsn
+            ):
+                ready = False
+        if not self.settings.strict_backends:
+            # Local/CI stays ready when optional backends are absent.
+            if checks["database"] != "ok":
+                ready = False
+        return ready, checks
+
     def _rag_search_unbound(self, query: str, k: int = 3) -> dict:
-        # Bound at call time by the HTTP layer; default search uses admin visibility
-        # only when invoked without a principal. HTTP handlers pass principal-aware search.
         principal = self.identity.authenticate_key("vk-platform-admin")
         hits = self.rag.retrieve(query, principal, self.policy, k=k)
         return {"hits": hits}
@@ -146,5 +196,10 @@ def get_platform() -> Platform:
 def reset_platform() -> Platform:
     global _PLATFORM
     get_settings.cache_clear()
+    if _PLATFORM is not None:
+        try:
+            _PLATFORM.state_store.reset()
+        except Exception:
+            pass
     _PLATFORM = Platform()
     return _PLATFORM

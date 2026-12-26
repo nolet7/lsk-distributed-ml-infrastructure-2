@@ -53,6 +53,9 @@ class VectorStore(ABC):
     def delete(self, chunk_ids: list[str]) -> None:
         raise NotImplementedError
 
+    def ping(self) -> None:
+        return None
+
 
 def _visible(
     chunk: Chunk,
@@ -101,6 +104,9 @@ class InMemoryVectorStore(VectorStore):
         for chunk_id in chunk_ids:
             self._chunks.pop(chunk_id, None)
 
+    def ping(self) -> None:
+        return None
+
 
 def _point_id(chunk_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, chunk_id))
@@ -146,6 +152,13 @@ class QdrantStore(VectorStore):
     def close(self) -> None:
         if self._owns_client:
             self._client.close()
+
+    def ping(self) -> None:
+        response = self._client.get("/healthz")
+        if response.status_code >= 400:
+            response = self._client.get("/readyz")
+        if response.status_code >= 400:
+            raise RuntimeError(f"Qdrant ping failed: {response.status_code}")
 
     def ensure_collection(self) -> None:
         response = self._client.get(f"/collections/{self.collection}")
@@ -306,6 +319,9 @@ class PgVectorStore(VectorStore):
         self._conn = connection or _PsycopgConnection(dsn)
         self.ensure_schema()
 
+    def ping(self) -> None:
+        self._conn.execute("SELECT 1")
+
     def ensure_schema(self) -> None:
         self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         self._conn.execute(
@@ -424,15 +440,23 @@ def _row_to_chunk(row: Any) -> Chunk:
 def build_vector_store(
     qdrant_url: str | None = None,
     pgvector_dsn: str | None = None,
+    *,
+    strict: bool = False,
 ) -> VectorStore:
     if qdrant_url:
         try:
-            return QdrantStore(qdrant_url)
+            store = QdrantStore(qdrant_url)
+            store.ping()
+            return store
         except Exception:
-            pass
+            if strict:
+                raise
     if pgvector_dsn:
         try:
-            return PgVectorStore(pgvector_dsn)
+            store = PgVectorStore(pgvector_dsn)
+            store.ping()
+            return store
         except Exception:
-            pass
+            if strict:
+                raise
     return InMemoryVectorStore()

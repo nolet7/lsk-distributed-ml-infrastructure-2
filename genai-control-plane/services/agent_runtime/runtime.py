@@ -101,10 +101,9 @@ class AgentRuntime:
         hits = self.rag.retrieve(state["query"], principal, self.policy, k=3)
         return {**state, "retrieved": hits, "steps": self._append(state, "retrieve")}
 
-    async def _plan(self, state: AgentState) -> AgentState:
-        query = state["query"]
-        principal = self._principal(state)
-        entitled = allowed_tools(self.policy, principal)
+    def _deterministic_plan(
+        self, query: str, entitled: set[str]
+    ) -> tuple[str | None, dict[str, Any]]:
         tool_name = None
         tool_args: dict[str, Any] = {}
         lowered = query.lower()
@@ -128,6 +127,66 @@ class AgentRuntime:
         elif "table" in lowered and "databricks.query_table" in entitled:
             tool_name = "databricks.query_table"
             tool_args = {"table": "finance.spend_daily", "limit": 5}
+        return tool_name, tool_args
+
+    def _uses_mock_planner(self, model: str) -> bool:
+        route = self.policy.model_routes.get(model, "")
+        return model.startswith("mock-") or route == "mock" or not route
+
+    async def _llm_plan(
+        self,
+        state: AgentState,
+        principal: Principal,
+        entitled: set[str],
+    ) -> tuple[str | None, dict[str, Any]] | None:
+        tools = ", ".join(sorted(entitled)) or "(none)"
+        prompt = (
+            "Return only JSON with keys tool_name and tool_args. "
+            "Use tool_name null when no tool is needed. "
+            f"Allowed tools: {tools}. Query: {state['query']}"
+        )
+        try:
+            completion = await self.llm.complete(
+                principal,
+                ChatCompletionRequest(
+                    model=state.get("model") or "mock-chat",
+                    messages=[
+                        ChatMessage(
+                            role="system",
+                            content="You are a tool planner. Reply with JSON only.",
+                        ),
+                        ChatMessage(role="user", content=prompt),
+                    ],
+                    response_format={"type": "json_object"},
+                ),
+            )
+            raw = completion.choices[0]["message"].get("content") or ""
+            parsed = json.loads(raw)
+        except Exception:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        tool_name = parsed.get("tool_name")
+        tool_args = parsed.get("tool_args") or {}
+        if tool_name in {None, "", "null"}:
+            return None, {}
+        if not isinstance(tool_name, str) or tool_name not in entitled:
+            return None
+        if not isinstance(tool_args, dict):
+            return None
+        return tool_name, tool_args
+
+    async def _plan(self, state: AgentState) -> AgentState:
+        query = state["query"]
+        principal = self._principal(state)
+        entitled = allowed_tools(self.policy, principal)
+        planned: tuple[str | None, dict[str, Any]] | None = None
+        model = state.get("model") or "mock-chat"
+        if not self._uses_mock_planner(model):
+            planned = await self._llm_plan(state, principal, entitled)
+        if planned is None:
+            planned = self._deterministic_plan(query, entitled)
+        tool_name, tool_args = planned
         return {
             **state,
             "plan": tool_name or "answer_from_rag",
