@@ -222,7 +222,7 @@ kubectl -n genai-control-plane create secret generic genai-control-plane-secrets
   --from-literal=ANTHROPIC_API_KEY=''
 ```
 
-Leave `GCP_REDIS_URL`, `GCP_QDRANT_URL`, and `GCP_PGVECTOR_DSN` empty to keep the in-memory cache and vector store. Redis and Qdrant are operator-managed; this repository does not ship charts for them. Compose uses those URLs locally (`genai-control-plane/docker-compose.yml`).
+Leave `GCP_REDIS_URL`, `GCP_QDRANT_URL`, and `GCP_PGVECTOR_DSN` empty to keep the in-memory cache and vector store. Redis, Qdrant, and PostgreSQL are operator-managed; this repository does not ship charts for them. Compose uses Redis and Qdrant locally (`genai-control-plane/docker-compose.yml`). The control-plane NetworkPolicy allows egress to those backends in the release namespace on ports `6379`, `6333`/`6334`, and `5432`, and HTTPS (`443`) for OpenAI and Anthropic. Add extra namespaces with `networkPolicy.backingServiceNamespaces` when the stores live elsewhere. `build_cache_backend()` and `build_vector_store()` fall back to process-local memory if a configured backend is unreachable, so confirm the NetworkPolicy path before treating Redis or Qdrant as shared.
 
 If you set `requireAuth: true` on the serving chart, also create the serving API key (`AIP_API_KEY` in `ai-infra-plane/.env.example`). The default chart values keep `requireAuth: false`.
 
@@ -284,6 +284,8 @@ kubectl -n genai-control-plane get svc genai-control-plane
 ```
 
 Prod overlay: `values-prod.yaml`, which points `GCP_VLLM_BASE_URL` at the `ai-infra-prod` Service.
+
+Keep the control-plane replica count and HPA maximum at `1`. `IdentityStore`, `HitlStore`, the rate limiter, and the cost ledger are process-local (`genai-control-plane/services/platform.py`). Redis shares only the response cache. Seeded keys from `services/common/policy.yaml` work on every replica, but a key issued through `/v1/keys/from-oidc` and a HITL approval created on one replica are invisible to another.
 
 ### A7. Post-deploy verification
 
@@ -537,7 +539,8 @@ Delete Artifact Registry images and any GCS state bucket you created. Confirm th
 ## Production hardening checklist
 
 - [ ] Both images run as non-root UID `10001` (`genai-control-plane/Dockerfile`, `ai-infra-plane/Dockerfile`). Chart security contexts set `runAsNonRoot`, read-only root filesystem, and drop `ALL` capabilities.
-- [ ] NetworkPolicies are enabled on both charts. Serving allows ingress from `genai-control-plane` and `monitoring`. Control plane allows egress to the serving namespace on port `8001` and to `monitoring` on `4317`/`4318`/`9090`.
+- [ ] Keep `genai-control-plane` at one replica until identity, HITL, rate-limit, and cost-ledger state are shared. Chart defaults and `values-prod.yaml` pin `replicaCount` and HPA max to `1`.
+- [ ] NetworkPolicies are enabled on both charts. Serving allows ingress from `genai-control-plane` and `monitoring`. Control plane allows egress to the serving namespace on port `8001`, to `monitoring` on `4317`/`4318`/`9090`, to Redis/Qdrant/PostgreSQL in the release namespace, and to HTTPS providers on `443`.
 - [ ] AWS: replace the placeholder IRSA annotation with `serving_irsa_role_arn`. IRSA currently binds only `ai-model-serving` in `ai-infra-{dev,staging,prod}`.
 - [ ] GCP: bind Workload Identity with `iam.gke.io/gcp-service-account` set to `serving_service_account`. Re-apply Terraform with `namespace` matching the target serving namespace.
 - [ ] Store `GCP_REDIS_URL`, `GCP_QDRANT_URL`, `GCP_PGVECTOR_DSN`, `GCP_OIDC_HMAC_SECRET`, `GCP_VLLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and optional `AIP_API_KEY` in AWS Secrets Manager or GCP Secret Manager. Sync them with External Secrets Operator into `genai-control-plane-secrets`. Do not commit secret values.

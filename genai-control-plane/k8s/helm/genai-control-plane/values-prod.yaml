@@ -1,4 +1,6 @@
-replicaCount: 3
+# IdentityStore, HitlStore, rate limits, and the cost ledger are process-local.
+# Keep a single replica until those stores are externalized.
+replicaCount: 1
 environment: prod
 
 resources:
@@ -11,13 +13,13 @@ resources:
 
 autoscaling:
   enabled: true
-  minReplicas: 3
-  maxReplicas: 12
+  minReplicas: 1
+  maxReplicas: 1
   targetCPUUtilizationPercentage: 65
 
 podDisruptionBudget:
   enabled: true
-  minAvailable: 2
+  minAvailable: 1
 
 config:
   vllmBaseUrl: http://ai-model-serving-ai-model-serving.ai-infra-prod.svc.cluster.local:8001/v1

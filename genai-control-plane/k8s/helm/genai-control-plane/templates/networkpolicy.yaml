@@ -86,4 +86,48 @@ spec:
         - protocol: TCP
           port: 9090
     {{- end }}
+    {{- $backingNamespaces := concat (list .Release.Namespace) (default (list) .Values.networkPolicy.backingServiceNamespaces) | uniq }}
+    {{- if .Values.networkPolicy.egress.redis }}
+    {{- range $backingNamespaces }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+      ports:
+        - protocol: TCP
+          port: 6379
+    {{- end }}
+    {{- end }}
+    {{- if .Values.networkPolicy.egress.qdrant }}
+    {{- range $backingNamespaces }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+      ports:
+        - protocol: TCP
+          port: 6333
+        - protocol: TCP
+          port: 6334
+    {{- end }}
+    {{- end }}
+    {{- if .Values.networkPolicy.egress.postgres }}
+    {{- range $backingNamespaces }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- end }}
+    {{- end }}
+    {{- if .Values.networkPolicy.egress.https }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
 {{- end }}
