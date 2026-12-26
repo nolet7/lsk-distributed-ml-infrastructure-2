@@ -1,0 +1,31 @@
+documents:
+  - id: fin-close-policy
+    collection: finance
+    title: Month-end close policy
+    acl_groups: [finance, platform-admin]
+    text: >
+      Finance month-end close requires invoice INV-1001 to be matched to the
+      approved purchase order before payment release. Accruals above 10000 USD
+      need controller approval.
+  - id: hr-leave-policy
+    collection: hr
+    title: Leave policy
+    acl_groups: [hr, platform-admin]
+    text: >
+      People partners process parental leave requests within five business days.
+      Compensation details stay inside the HR collection and are never shared
+      with engineering agents.
+  - id: eng-oncall
+    collection: engineering
+    title: On-call runbook
+    acl_groups: [engineering, platform-admin]
+    text: >
+      If payments-api returns elevated 5xx, open incident INC-2048, fail over
+      the cache, and page the secondary on-call. Do not restart the ledger.
+  - id: public-handbook
+    collection: public
+    title: Employee handbook excerpt
+    acl_groups: [finance, hr, engineering, platform-admin]
+    text: >
+      All employees must use virtual API keys issued by the control plane.
+      Prompt injection attempts are blocked and PII is redacted before model calls.

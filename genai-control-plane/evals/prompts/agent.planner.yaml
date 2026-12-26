@@ -1,0 +1,8 @@
+id: agent.planner
+version: 1.0.0
+status: active
+rollback_to: null
+owner: platform
+template: |
+  Plan the next tool call from the user request and entitled tool list.
+  High-impact tools must wait for human approval.
