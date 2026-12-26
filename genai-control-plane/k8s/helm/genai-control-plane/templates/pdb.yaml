@@ -1,0 +1,13 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "genai-control-plane.fullname" . }}
+  labels:
+    {{- include "genai-control-plane.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "genai-control-plane.selectorLabels" . | nindent 6 }}
+{{- end }}

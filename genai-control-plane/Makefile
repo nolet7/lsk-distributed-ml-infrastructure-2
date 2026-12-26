@@ -2,7 +2,7 @@ PYTHON ?= python3
 export PYTHONPATH := $(CURDIR)
 export PATH := $(HOME)/.local/bin:$(PATH)
 
-.PHONY: install lint test eval run compose
+.PHONY: install lint test eval helm-lint run compose
 
 install:
 	$(PYTHON) -m pip install -e ".[dev,langgraph]"
@@ -16,6 +16,12 @@ test:
 
 eval:
 	$(PYTHON) -m evals.runner
+
+helm-lint:
+	helm lint k8s/helm/genai-control-plane
+	helm lint k8s/helm/genai-control-plane -f k8s/helm/genai-control-plane/values-dev.yaml
+	helm lint k8s/helm/genai-control-plane -f k8s/helm/genai-control-plane/values-prod.yaml
+	helm template genai-control-plane k8s/helm/genai-control-plane -f k8s/helm/genai-control-plane/values-prod.yaml >/dev/null
 
 run:
 	$(PYTHON) -m uvicorn services.app:app --host 0.0.0.0 --port 8080

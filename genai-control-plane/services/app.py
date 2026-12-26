@@ -69,6 +69,8 @@ class ApprovalDecision(BaseModel):
 
 
 @app.get("/health")
+@app.get("/healthz")
+@app.get("/readyz")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "genai-control-plane"}
 

@@ -1,0 +1,72 @@
+replicaCount: 2
+environment: dev
+
+image:
+  repository: genai-control-plane/control-plane
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+config:
+  defaultProvider: mock
+  fallbackProviders: mock
+  cacheEnabled: true
+  otelEnabled: true
+  vllmBaseUrl: http://ai-model-serving-ai-model-serving.ai-infra-dev.svc.cluster.local:8001/v1
+  otlpEndpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+
+secrets:
+  existingSecret: genai-control-plane-secrets
+  optional: true
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+serviceAccount:
+  create: true
+  name: genai-control-plane
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  ingressNamespaces:
+    - monitoring
+  servingNamespaces:
+    - ai-infra-dev
+  egress:
+    dns: true
+    otel: true
+    prometheus: true
+    serving: true
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilitiesDrop:
+    - ALL
+
+probes:
+  livenessPath: /healthz
+  readinessPath: /readyz

@@ -1,0 +1,19 @@
+replicaCount: 1
+environment: dev
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 75
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+config:
+  vllmBaseUrl: http://ai-model-serving-ai-model-serving.ai-infra-dev.svc.cluster.local:8001/v1
+
+networkPolicy:
+  servingNamespaces:
+    - ai-infra-dev

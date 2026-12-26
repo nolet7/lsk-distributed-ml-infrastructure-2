@@ -1,0 +1,27 @@
+replicaCount: 3
+environment: prod
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 12
+  targetCPUUtilizationPercentage: 65
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+config:
+  vllmBaseUrl: http://ai-model-serving-ai-model-serving.ai-infra-prod.svc.cluster.local:8001/v1
+
+networkPolicy:
+  servingNamespaces:
+    - ai-infra-prod
